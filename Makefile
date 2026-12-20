@@ -43,6 +43,7 @@ ASM_OBJ = \
     $(BUILD_DIR)/kernel/process/process_start_asm.o \
     $(BUILD_DIR)/kernel/arch/x86/interrupts/syscall_asm.o \
     $(BUILD_DIR)/user/user_elf.o \
+    $(BUILD_DIR)/kernel/core/modules/demo_ko.o
 
 C_OBJ = \
     $(BUILD_DIR)/kernel/core/kernel.o \
@@ -64,7 +65,11 @@ C_OBJ = \
     $(BUILD_DIR)/kernel/fs/vfs/vfs.o \
     $(BUILD_DIR)/kernel/fs/ramfs/ramfs.o \
     $(BUILD_DIR)/kernel/module/module.o \
-    $(BUILD_DIR)/kernel/loader/elf.o
+    $(BUILD_DIR)/kernel/loader/elf.o \
+    $(BUILD_DIR)/kernel/core/module.o \
+    $(BUILD_DIR)/kernel/core/modules/demo.o \
+    $(BUILD_DIR)/kernel/loader/elf_module.o \
+    $(BUILD_DIR)/kernel/core/symbols.o
 
 DEPFILES = $(C_OBJ:.o=.d)
 
@@ -81,6 +86,8 @@ USER_DEPFILES = $(USER_OBJ:.o=.d)
 KERNEL_SECTORS = $(BUILD_DIR)/kernel_sectors.inc
 DISK_IMG = $(BUILD_DIR)/disk.img
 HELLO_MODULE = $(BUILD_DIR)/modules/hello.mod
+MODULE_ELF = $(BUILD_DIR)/demo.ko
+MODULE_OBJ = $(BUILD_DIR)/kernel/core/modules/demo_ko.o
 
 USER_ELF_OBJ = $(BUILD_DIR)/user/user_elf.o
 
@@ -181,12 +188,21 @@ $(HELLO_MODULE): $(BUILD_DIR)/modules/hello.o
 
 modules: $(HELLO_MODULE)
 
+$(MODULE_ELF): kernel/core/modules/demo_dynamic.c
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -mno-sse -mno-mmx -msoft-float \
+	      -fno-asynchronous-unwind-tables -fno-unwind-tables $< -o $@
+
+$(MODULE_OBJ): $(MODULE_ELF)
+	mkdir -p $(@D)
+	cd $(BUILD_DIR) && $(LD) -m elf_i386 -r -b binary demo.ko -o kernel/core/modules/demo_ko.o
+
 # Clean
 
 clean:
 	rm -rf $(BUILD_DIR)
 
--include $(DEPFILES) $(USER_DEPFILES)
+-include $(DEPFILES) $(USER_DEPFILES) $(BUILD_DIR)/demo.d
 
 # User program
 

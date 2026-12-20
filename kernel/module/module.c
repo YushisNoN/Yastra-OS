@@ -41,7 +41,7 @@ static int valid_entry(unsigned int offset, unsigned int size) {
     return offset >= sizeof(module_image_header_t) && offset < size;
 }
 
-int module_load(vfs_node_t* source) {
+int hello_module_load(vfs_node_t* source) {
     if (!source || source != module_source) {
         return MODULE_UNAVAILABLE;
     }
@@ -75,7 +75,7 @@ int module_load(vfs_node_t* source) {
     return MODULE_OK;
 }
 
-int module_unload(void) {
+int hello_module_unload(void) {
     if (!loaded_image) {
         return MODULE_UNAVAILABLE;
     }

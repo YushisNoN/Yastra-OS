@@ -80,8 +80,6 @@ process_t *process_create(unsigned int entry_point) {
 
     }
 
-
-
     void* stack = paging_map_temporary(stack_physical);
     if(!stack) {
         pmm_free_page(stack_physical);
@@ -421,3 +419,46 @@ void process_free_user_pages(process_t* process) {
     process->user_pages = NULL;
 }
 
+int process_copy_from_user(process_t* process, void* destination, unsigned int source, unsigned int size) {
+    if (!process || !destination) {
+        return 0;
+    }
+
+    if (source >= 0xC0000000 || size > 0xC0000000 - source) {
+        return 0;
+    }
+
+    unsigned char* dst = destination;
+
+    while (size > 0) {
+        unsigned int page_address = source & ~(PAGE_SIZE - 1);
+        unsigned int physical_address = process_get_user_page(process, page_address);
+
+        if (!physical_address) {
+            return 0;
+        }
+
+        unsigned int offset = source - page_address;
+        unsigned int chunk = PAGE_SIZE - offset;
+
+        if (chunk > size) {
+            chunk = size;
+        }
+
+        void* mapping = paging_map_temporary(physical_address);
+
+        if (!mapping) {
+            return 0;
+        }
+
+        memcpy(dst, (unsigned char*)mapping + offset, chunk);
+
+        paging_unmap_temporary();
+
+        source += chunk;
+        dst += chunk;
+        size -= chunk;
+    }
+
+    return 1;
+}

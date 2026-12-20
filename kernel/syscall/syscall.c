@@ -126,10 +126,10 @@ static int module_syscall(unsigned int operation, unsigned int user_path) {
             if (!copy_user_path(path, user_path)) {
                 return MODULE_UNAVAILABLE;
             }
-            return module_load(vfs_lookup_path(ramfs_root(), path));
+            return hello_module_load(vfs_lookup_path(ramfs_root(), path));
         }
         case MODULE_UNLOAD:
-            return module_unload();
+            return hello_module_unload();
         case MODULE_OPEN:
             return module_acquire(handle);
         case MODULE_CALL:

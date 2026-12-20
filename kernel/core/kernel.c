@@ -12,6 +12,8 @@
 #include "kernel/process/scheduler.h"
 #include "kernel/gdt/tss.h"
 #include "kernel/fs/ramfs.h"
+#include "kernel/core/module.h"
+#include "kernel/core/symbols.h"
 #include "kernel/module/module.h"
 
 extern unsigned char __bss_start[];
@@ -20,11 +22,44 @@ extern unsigned char _kernel_end[];
 
 extern unsigned char _binary_user_elf_start[];
 extern unsigned char _binary_user_elf_end[];
+extern unsigned char _binary_demo_ko_start[];
+extern unsigned char _binary_demo_ko_end[];
 
 int cursor_offset = 0;
 unsigned short* video_memory = (unsigned short*) 0xB8000;
 struct boot_info boot_info; 
 
+static void run_elf_demo(void) {
+    vfs_node_t* root = ramfs_root();
+    vfs_node_t* directory = vfs_lookup(root, "modules");
+    if (!directory) {
+        directory = ramfs_create_directory(root, "modules");
+    }
+    if (!directory) {
+        kprintf("ELF demo: cannot create module directory\n");
+        return;
+    }
+
+    vfs_node_t* file = ramfs_create_file(directory, "demo.ko");
+    unsigned int size = (unsigned int)(_binary_demo_ko_end - _binary_demo_ko_start);
+    if (!file || vfs_write(file, 0, _binary_demo_ko_start, size) != (int)size) {
+        kprintf("ELF demo: cannot install module\n");
+        return;
+    }
+    file->read_only = 1;
+
+    symbols_init();
+    symbol_register("kprintf", (unsigned int)kprintf);
+    symbol_register("kmalloc", (unsigned int)kmalloc);
+    symbol_register("kfree", (unsigned int)kfree);
+    if (module_load_file("demo_elf", 1, "/modules/demo.ko") != 0) {
+        kprintf("ELF demo: module load failed\n");
+        return;
+    }
+    if (module_unload("demo_elf") != 0) {
+        kprintf("ELF demo: module unload failed\n");
+    }
+}
 
 void kernel_main(struct boot_info* info) {
     tss_init();
@@ -47,6 +82,7 @@ void kernel_main(struct boot_info* info) {
         kprintf("RAMFS initialization failed!\n");
     } else {
         module_import_demo();
+        run_elf_demo();
     }
 
     idt_init();
