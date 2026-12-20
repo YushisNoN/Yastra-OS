@@ -20,10 +20,10 @@ _start:
     mov esi, eax                ; E820 address
     mov edx, ebx                ; E820 count
 
-    ; Обнуляем Page Directory и Page Table
+    ; Обнуляем каталог и две таблицы страниц
     mov edi, page_directory
     xor eax, eax
-    mov ecx, 2048
+    mov ecx, 3072
     rep stosd
 
     ; Заполняем Page Table:
@@ -45,6 +45,11 @@ _start:
 
     ; High Half mapping: PDE[768]
     mov [page_directory + 768 * 4], eax
+
+    ; Общая таблица ядра для карт PMM и временного отображения
+    mov eax, kernel_page_table
+    or eax, 0x03
+    mov [page_directory + 1022 * 4], eax
 
     mov eax, page_directory
     or eax, 0x03
@@ -98,4 +103,7 @@ page_directory:
 
 align 4096
 page_table:
+    resb 4096
+
+kernel_page_table:
     resb 4096

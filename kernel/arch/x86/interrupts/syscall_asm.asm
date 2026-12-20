@@ -32,10 +32,16 @@ syscall_stub:
 
     cld
 
-    push    dword   [esp + 32]
-    push    dword   [esp + 48]
+    mov     edx,    esp
+    and     esp,    -16
+    sub     esp,    16
+    mov     [esp],  edx
+    push    dword   [edx + 36]   ; user EDX
+    push    dword   [edx + 40]   ; user ECX
+    push    dword   [edx + 32]   ; user EBX
+    push    dword   [edx + 44]   ; user EAX
     call    syscall_handler
-    add     esp,    8
+    mov     esp,    [esp + 16]
     mov     [esp + 44],     eax
 
     pop     eax

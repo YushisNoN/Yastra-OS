@@ -1,6 +1,7 @@
 
 #include "memory/pmm.h"
 #include "memory/heap.h"
+#include "memory/paging.h"
 #include "print.h"
 
 #define BITMAP_USED 1
@@ -217,8 +218,17 @@ int pmm_init(struct boot_info* info) {
 
     allocation_bitmap_address = bitmap_address + bitmap_stride;
 
-    bitmap = (unsigned char*)bitmap_address;
-    allocation_bitmap = (unsigned char*)allocation_bitmap_address;
+    // The bootloader provides this page table before PMM can allocate one.
+    for (unsigned int offset = 0; offset < total_bitmap_size; offset += PAGE_SIZE) {
+        if (paging_map_page(PMM_BITMAP_VIRTUAL_BASE + offset,
+                            bitmap_address + offset, PAGE_WRITABLE) != 0) {
+            kprintf("PMM: bitmap mapping failed\n");
+            return 0;
+        }
+    }
+
+    bitmap = (unsigned char*)PMM_BITMAP_VIRTUAL_BASE;
+    allocation_bitmap = bitmap + bitmap_stride;
 
     for (unsigned int i = 0; i < bitmap_size; i++) {
         bitmap[i] = 0xFF;

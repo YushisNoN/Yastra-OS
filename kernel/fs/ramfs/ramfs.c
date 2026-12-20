@@ -11,6 +11,7 @@ typedef struct ramfs_entry {
     unsigned int capacity;
     
     struct ramfs_entry* children;
+    struct ramfs_entry* last_child;
     struct ramfs_entry* next;
 } ramfs_entry_t;
 
@@ -80,6 +81,10 @@ static int ramfs_write(vfs_node_t* node, unsigned int offset, const void* buffer
         return -1;
     }
 
+    if(size == 0) {
+        return 0;
+    }
+
     if(size > 0x7FFFFFFFU) {
         return -1;
     }
@@ -111,6 +116,9 @@ static int ramfs_write(vfs_node_t* node, unsigned int offset, const void* buffer
         entry->data = new_data;
         entry->capacity = new_capacity;
     }
+    for (unsigned int i = node->size; i < offset; i++) {
+        entry->data[i] = 0;
+    }
     ramfs_memcpy(entry->data + offset, buffer, size);
 
     if(required > node->size) {
@@ -119,12 +127,47 @@ static int ramfs_write(vfs_node_t* node, unsigned int offset, const void* buffer
 
     return (int)size;
 }
-static vfs_node_t* ramfs_lookup_operation(vfs_node_t* directory, const char* name);
+static vfs_node_t* ramfs_create_node(vfs_node_t* parent, const char* name, unsigned int type);
+
+static int ramfs_readdir(vfs_node_t* directory, unsigned int index, fs_dirent_t* result) {
+    ramfs_entry_t* entry = ramfs_entry_from_node(directory);
+    if (!entry) {
+        return -1;
+    }
+
+    ramfs_entry_t* child = entry->children;
+    while (child && index > 0) {
+        child = child->next;
+        index--;
+    }
+    if (!child) {
+        return 0;
+    }
+
+    *result = (fs_dirent_t){ .type = child->node.type };
+    ramfs_memcpy(result->name, child->name, ramfs_strlen(child->name) + 1);
+    return 1;
+}
+
+static int ramfs_truncate(vfs_node_t* node) {
+    ramfs_entry_t* entry = ramfs_entry_from_node(node);
+    if (!entry) {
+        return -1;
+    }
+    kfree(entry->data);
+    entry->data = NULL;
+    entry->capacity = 0;
+    node->size = 0;
+    return 0;
+}
 
 static vfs_operations_t ramfs_operations = {
     .read = ramfs_read,
     .write = ramfs_write,
-    .lookup = ramfs_lookup_operation
+    .lookup = ramfs_lookup,
+    .create = ramfs_create_node,
+    .readdir = ramfs_readdir,
+    .truncate = ramfs_truncate,
 };
 
 static vfs_node_t* ramfs_create_node(vfs_node_t* parent, const char* name, unsigned int type) {
@@ -136,8 +179,17 @@ static vfs_node_t* ramfs_create_node(vfs_node_t* parent, const char* name, unsig
         return NULL;
     }
 
-    if(parent && ramfs_lookup(parent, name)) {
-        return NULL;
+    unsigned int name_length = ramfs_strlen(name);
+    if (parent) {
+        if (name_length >= FS_NAME_MAX || !ramfs_strcmp(name, ".") ||
+            !ramfs_strcmp(name, "..") || ramfs_lookup(parent, name)) {
+            return NULL;
+        }
+        for (unsigned int i = 0; i < name_length; i++) {
+            if (name[i] == '/') {
+                return NULL;
+            }
+        }
     }
 
     ramfs_entry_t* entry = kmalloc(sizeof(ramfs_entry_t));
@@ -145,7 +197,6 @@ static vfs_node_t* ramfs_create_node(vfs_node_t* parent, const char* name, unsig
         return NULL;
     }
 
-    unsigned int name_length = ramfs_strlen(name);
     entry->name = kmalloc(name_length + 1);
     if(!entry->name) {
         kfree(entry);
@@ -156,11 +207,13 @@ static vfs_node_t* ramfs_create_node(vfs_node_t* parent, const char* name, unsig
     entry->data = NULL;
     entry->capacity = 0;
     entry->children = NULL;
+    entry->last_child = NULL;
     entry->next = NULL;
 
     entry->node.name = entry->name;
     entry->node.type = type;
     entry->node.size = 0;
+    entry->node.read_only = 0;
     entry->node.private_data = entry;
     entry->node.operations = &ramfs_operations;
 
@@ -174,8 +227,12 @@ static vfs_node_t* ramfs_create_node(vfs_node_t* parent, const char* name, unsig
             return NULL;
         }
 
-        entry->next = parent_entry->children;
-        parent_entry->children = entry;
+        if (parent_entry->last_child) {
+            parent_entry->last_child->next = entry;
+        } else {
+            parent_entry->children = entry;
+        }
+        parent_entry->last_child = entry;
     }
 
     return &entry->node;
@@ -232,8 +289,4 @@ int ramfs_init(void) {
 
 vfs_node_t* ramfs_root(void) {
     return root_node;
-}
-
-static vfs_node_t* ramfs_lookup_operation(vfs_node_t* directory, const char* name) {
-    return ramfs_lookup(directory, name);
 }

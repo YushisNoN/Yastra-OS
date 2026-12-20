@@ -8,7 +8,13 @@ E820_ENTRY_SIZE     equ 24
 %include "kernel_sectors.inc"
 
 KERNEL_BUFFER_SEG equ 0x2000
+KERNEL_BUFFER_END equ 0x80000
 KERNEL_LBA        equ 5
+READ_SECTORS_MAX  equ 64
+
+%if KERNEL_BUFFER_SEG * 16 + KERNEL_SECTORS * 512 > KERNEL_BUFFER_END
+    %error "Kernel image exceeds the Stage 2 buffer"
+%endif
 
 start:
     cli
@@ -87,14 +93,32 @@ start:
     xor ax, ax
     mov gs, ax
 
-    ; Загружаем ядро через BIOS EDD
-    xor ax, ax
-    mov ds, ax
+    ; Читаем по 32 КиБ, не пересекая границы 64 КиБ буфера BIOS.
+.read_kernel:
+    mov cx, [remaining_sectors]
+    cmp cx, READ_SECTORS_MAX
+    jbe .read_chunk
+    mov cx, READ_SECTORS_MAX
+.read_chunk:
+    mov [dap_count], cx
     mov si, disk_address_packet
     mov dl, [boot_drive]
     mov ah, 0x42
+    push cx
+    push ds
     int 0x13
+    pop ds
+    pop cx
     jc .error
+
+    sub [remaining_sectors], cx
+    jz .kernel_loaded
+    add [dap_lba], cx
+    shl cx, 5                   ; Один сектор занимает 32 параграфа.
+    add [dap_segment], cx
+    jmp .read_kernel
+
+.kernel_loaded:
     xor ax, ax
     mov ds, ax
     mov es, ax
@@ -162,13 +186,19 @@ e820_count:
 boot_drive:
     db 0
 
+remaining_sectors:
+    dw KERNEL_SECTORS
+
 align 4
 disk_address_packet:
     db 0x10
     db 0
-    dw KERNEL_SECTORS
+dap_count:
     dw 0
+    dw 0
+dap_segment:
     dw KERNEL_BUFFER_SEG
+dap_lba:
     dq KERNEL_LBA
 
 align 8

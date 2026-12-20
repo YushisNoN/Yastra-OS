@@ -3,6 +3,7 @@
 #include "kernel/process/context.h"
 #include "kernel/loader/elf.h"
 #include "kernel/gdt/tss.h"
+#include "kernel/module/module.h"
 #include "memory/pmm.h"
 #include "memory/paging.h"
 #include "memory/heap.h"
@@ -185,6 +186,9 @@ void process_exit(void) {
     }
     process_t* terminated = current_process;
     terminated->state = PROCESS_TERMINATED;
+    if (terminated->module_handle) {
+        module_release(&terminated->module_handle);
+    }
 
     scheduler_remove(terminated);
     scheduler_defer_destroy(terminated);

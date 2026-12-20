@@ -154,6 +154,34 @@ unsigned int paging_get_physical_address(unsigned int virtual_address) {
     return physical_address;
 }
 
+int paging_user_range(unsigned int address, unsigned int size, int writable) {
+    const unsigned int user_limit = 0xC0000000;
+    if (!size) {
+        return 1;
+    }
+    if (!address || address >= user_limit || size > user_limit - address) {
+        return 0;
+    }
+
+    unsigned int required = PAGE_PRESENT | PAGE_USER;
+    if (writable) {
+        required |= PAGE_WRITABLE;
+    }
+    const unsigned int* directory = (const unsigned int*)PAGE_DIRECTORY;
+    unsigned int last = address + size - 1;
+    for (unsigned int page = address & ~(PAGE_SIZE - 1); page <= last; page += PAGE_SIZE) {
+        unsigned int pde = page >> 22;
+        if ((directory[pde] & required) != required) {
+            return 0;
+        }
+        const unsigned int* table = (const unsigned int*)(PAGE_TABLES + pde * PAGE_SIZE);
+        if ((table[(page >> 12) & 0x3FF] & required) != required) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int paging_protect_page(unsigned int virtual_address, unsigned int flags) {
     if(virtual_address & (PAGE_SIZE - 1)) {
         return -1;

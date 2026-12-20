@@ -3,6 +3,7 @@
 #define PROCESS_H
 #include "memory/address_space.h"
 #include "memory/pmm.h"
+#include "kernel/fs/vfs.h"
 
 #define KERNEL_STACK_BASE 0xC0401000
 #define KERNEL_STACK_SIZE PAGE_SIZE
@@ -11,6 +12,7 @@
 #define USER_CODE_BASE    0x00400000
 #define USER_STACK_BASE   0xBFFFF000
 #define USER_STACK_TOP    0xC0000000
+#define PROCESS_FILE_LIMIT 16
 
 typedef enum {
     PROCESS_READY,      // 0
@@ -30,6 +32,12 @@ typedef struct process_page {
     struct process_page* next;
 } process_page_t;
 
+typedef struct {
+    vfs_node_t* node;
+    unsigned int offset;
+    unsigned int flags;
+} process_file_t;
+
 typedef struct process {
     unsigned int pid;
     process_state_t state;
@@ -37,17 +45,15 @@ typedef struct process {
 
     address_space_t address_space;
     process_page_t* user_pages;
-    
+    process_file_t files[PROCESS_FILE_LIMIT];
+    int module_handle;
     
     unsigned int kernel_stack;
     unsigned int kernel_stack_physical;
     unsigned int user_stack_physical;
     unsigned int kernel_stack_top;
     unsigned int entry_point;
-    //tmp
     unsigned int saved_kernel_esp;
-
-    
 
     struct process* next;
 } process_t;

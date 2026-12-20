@@ -2,7 +2,133 @@
 #include "syscall.h"
 #include "include/commands.h"
 
-void shell_execute(const char* cmd) {
+static int is_space(char c) {
+    return c == ' ' || c == '\t';
+}
+
+static char* next_word(char** rest) {
+    char* word = *rest;
+    while (is_space(*word)) {
+        word++;
+    }
+    char* end = word;
+    while (*end && !is_space(*end)) {
+        end++;
+    }
+    if (*end) {
+        *end++ = '\0';
+    }
+    while (is_space(*end)) {
+        end++;
+    }
+    *rest = end;
+    return word;
+}
+
+static int is_directory(const char* path) {
+    int fd = user_open(path, FS_OPEN_READ);
+    if (fd < 0) {
+        return 0;
+    }
+    fs_dirent_t entry;
+    int status = user_readdir(fd, &entry);
+    user_close(fd);
+    return status >= 0;
+}
+
+static int resolve_path(const char* path, const char* current_directory,
+                        char result[FS_PATH_MAX]) {
+    unsigned int length = 1;
+    result[0] = '/';
+    if (*path != '/') {
+        while (current_directory[length]) {
+            result[length] = current_directory[length];
+            length++;
+        }
+    }
+    result[length] = '\0';
+
+    while (*path == '/') {
+        path++;
+    }
+    while (*path) {
+        const char* component = path;
+        while (*path && *path != '/') {
+            path++;
+        }
+        unsigned int size = (unsigned int)(path - component);
+        int trailing_slash = *path == '/';
+        while (*path == '/') {
+            path++;
+        }
+        if (component[0] == '.' && (size == 1 || (size == 2 && component[1] == '.'))) {
+            if (!is_directory(result)) {
+                return 0;
+            }
+            if (size == 2 && length > 1) {
+                while (length > 1 && result[length - 1] != '/') {
+                    length--;
+                }
+                if (length > 1) {
+                    length--;
+                }
+                result[length] = '\0';
+            }
+            continue;
+        }
+        if (size >= FS_NAME_MAX || length + (length > 1) + size >= FS_PATH_MAX) {
+            return 0;
+        }
+        if (length > 1) {
+            result[length++] = '/';
+        }
+        for (unsigned int i = 0; i < size; i++) {
+            result[length++] = component[i];
+        }
+        result[length] = '\0';
+        if (trailing_slash && !*path) {
+            if (length + 1 >= FS_PATH_MAX) {
+                return 0;
+            }
+            result[length++] = '/';
+            result[length] = '\0';
+        }
+    }
+    return 1;
+}
+
+void shell_prompt(const char* current_directory) {
+    user_print("MyOS:");
+    user_print(current_directory);
+    user_print("> ");
+}
+
+static void change_directory(const char* path, char* current_directory) {
+    if (!is_directory(path)) {
+        user_print("cd: cannot open directory\n");
+        return;
+    }
+    unsigned int length = 0;
+    while (path[length]) {
+        current_directory[length] = path[length];
+        length++;
+    }
+    if (length > 1 && current_directory[length - 1] == '/') {
+        length--;
+    }
+    current_directory[length] = '\0';
+}
+
+void shell_execute(char* line, char* current_directory) {
+    char* end = line;
+    for (char* cursor = line; *cursor; cursor++) {
+        if (!is_space(*cursor)) {
+            end = cursor + 1;
+        }
+    }
+    *end = '\0';
+
+    const char* cmd = next_word(&line);
     if (string_equal(cmd, "")) {
         return;
     }
@@ -24,6 +150,59 @@ void shell_execute(const char* cmd) {
     }
     else if(string_equal(cmd, "exit")) {
         command_exit();
+    }
+    else if (string_equal(cmd, "module")) {
+        const char* action = next_word(&line);
+        const char* argument = next_word(&line);
+        char path[FS_PATH_MAX];
+        if (*line) {
+            command_module("", "");
+        } else if (!*argument) {
+            command_module(action, "");
+        } else if (resolve_path(argument, current_directory, path)) {
+            command_module(action, path);
+        } else {
+            user_print("module: invalid path\n");
+        }
+    }
+    else if (string_equal(cmd, "write")) {
+        const char* argument = next_word(&line);
+        char path[FS_PATH_MAX];
+        if (!*argument) {
+            command_write(argument, line);
+        } else if (resolve_path(argument, current_directory, path)) {
+            command_write(path, line);
+        } else {
+            user_print("write: invalid path\n");
+        }
+    }
+    else if (string_equal(cmd, "ls") || string_equal(cmd, "mkdir") ||
+             string_equal(cmd, "cat") || string_equal(cmd, "cd")) {
+        const char* argument = next_word(&line);
+        char path[FS_PATH_MAX];
+        if (*line) {
+            user_print("Expected one path\n");
+        } else if (string_equal(cmd, "cd")) {
+            if (resolve_path(*argument ? argument : "/", current_directory, path)) {
+                change_directory(path, current_directory);
+            } else {
+                user_print("cd: invalid path\n");
+            }
+        } else if (!*argument && !string_equal(cmd, "ls")) {
+            if (string_equal(cmd, "mkdir")) {
+                command_mkdir(argument);
+            } else {
+                command_cat(argument);
+            }
+        } else if (!resolve_path(argument, current_directory, path)) {
+            user_print("Invalid path\n");
+        } else if (string_equal(cmd, "ls")) {
+            command_ls(path);
+        } else if (string_equal(cmd, "mkdir")) {
+            command_mkdir(path);
+        } else {
+            command_cat(path);
+        }
     }
     else {
         user_print("Unknown command: ");

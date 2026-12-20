@@ -163,6 +163,46 @@ int main(void) {
     CHECK(ramfs_create_file(root, "large") == NULL);
     CHECK(ramfs_create_directory(root, "etc") == NULL);
 
+    /* Directory iteration and creation through VFS. */
+
+    vfs_node_t* docs = vfs_create_path(root, "/docs/", VFS_NODE_DIRECTORY);
+    CHECK(docs != NULL);
+    fs_dirent_t entry;
+    CHECK(vfs_readdir(docs, 0, &entry) == 0);
+
+    vfs_node_t* note = vfs_create_path(root, "/docs/./note", VFS_NODE_FILE);
+    CHECK(note != NULL);
+    CHECK(vfs_lookup_path(root, "/docs/note") == note);
+    CHECK(vfs_lookup_path(root, "/docs/note/") == NULL);
+    CHECK(vfs_create_path(root, "/docs/note", VFS_NODE_FILE) == NULL);
+    CHECK(vfs_create_path(root, "/docs/.", VFS_NODE_FILE) == NULL);
+    CHECK(vfs_create_path(root, "/missing/note", VFS_NODE_FILE) == NULL);
+    CHECK(vfs_readdir(note, 0, &entry) == -1);
+    CHECK(vfs_readdir(docs, 0, &entry) == 1);
+    CHECK(entry.type == FS_ENTRY_FILE && test_strcmp(entry.name, "note") == 0);
+    CHECK(vfs_create_path(root, "/docs/sub", VFS_NODE_DIRECTORY) != NULL);
+    CHECK(vfs_readdir(docs, 1, &entry) == 1);
+    CHECK(entry.type == FS_ENTRY_DIRECTORY && test_strcmp(entry.name, "sub") == 0);
+    CHECK(vfs_readdir(docs, 2, &entry) == 0);
+
+    /* Truncation, empty writes and holes left by a write at an old offset. */
+
+    CHECK(vfs_write(note, 0, "before", 6) == 6);
+    CHECK(vfs_truncate(docs) == -1);
+    CHECK(vfs_truncate(note) == 0);
+    CHECK(vfs_read(note, 0, buffer, sizeof(buffer)) == 0);
+    CHECK(vfs_write(note, 10, "", 0) == 0);
+    CHECK(note->size == 0);
+    CHECK(vfs_write(note, 3, "x", 1) == 1);
+    CHECK(vfs_read(note, 0, buffer, sizeof(buffer)) == 4);
+    CHECK(test_memcmp(buffer, "\0\0\0x", 4) == 0);
+
+    note->read_only = 1;
+    CHECK(vfs_write(note, 0, "changed", 7) == -1);
+    CHECK(vfs_truncate(note) == -1);
+    CHECK(vfs_read(note, 0, buffer, sizeof(buffer)) == 4);
+    CHECK(test_memcmp(buffer, "\0\0\0x", 4) == 0);
+
     if (failures) {
         printf("\n%d test(s) failed\n", failures);
         return 1;

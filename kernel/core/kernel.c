@@ -11,6 +11,8 @@
 #include "kernel/process/process.h"
 #include "kernel/process/scheduler.h"
 #include "kernel/gdt/tss.h"
+#include "kernel/fs/ramfs.h"
+#include "kernel/module/module.h"
 
 extern unsigned char __bss_start[];
 extern unsigned char __bss_end[];
@@ -41,6 +43,11 @@ void kernel_main(struct boot_info* info) {
     paging_init();
     kprintf("TEMP PDE: %u\n",((unsigned int*)PAGE_DIRECTORY)[1022]);
     heap_init();
+    if (ramfs_init() != 0) {
+        kprintf("RAMFS initialization failed!\n");
+    } else {
+        module_import_demo();
+    }
 
     idt_init();
     if(vmm_add_region(0x40000000,0x40010000,VMA_READ | VMA_WRITE) != 0) {

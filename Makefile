@@ -47,6 +47,7 @@ ASM_OBJ = \
 C_OBJ = \
     $(BUILD_DIR)/kernel/core/kernel.o \
     $(BUILD_DIR)/kernel/arch/x86/interrupts/idt.o \
+    $(BUILD_DIR)/kernel/arch/x86/fw_cfg.o \
     $(BUILD_DIR)/kernel/lib/print.o \
     $(BUILD_DIR)/kernel/shell/shell.o \
     $(BUILD_DIR)/kernel/arch/x86/memory/heap/heap.o \
@@ -62,6 +63,7 @@ C_OBJ = \
     $(BUILD_DIR)/kernel/syscall/syscall.o \
     $(BUILD_DIR)/kernel/fs/vfs/vfs.o \
     $(BUILD_DIR)/kernel/fs/ramfs/ramfs.o \
+    $(BUILD_DIR)/kernel/module/module.o \
     $(BUILD_DIR)/kernel/loader/elf.o
 
 DEPFILES = $(C_OBJ:.o=.d)
@@ -75,12 +77,14 @@ USER_OBJ = \
     $(BUILD_DIR)/user/init.o \
     $(BUILD_DIR)/user/shell.o \
     $(BUILD_DIR)/user/commands.o
+USER_DEPFILES = $(USER_OBJ:.o=.d)
 KERNEL_SECTORS = $(BUILD_DIR)/kernel_sectors.inc
 DISK_IMG = $(BUILD_DIR)/disk.img
+HELLO_MODULE = $(BUILD_DIR)/modules/hello.mod
 
 USER_ELF_OBJ = $(BUILD_DIR)/user/user_elf.o
 
-.PHONY: all run clean user FORCE
+.PHONY: all run modules clean user FORCE
 all: $(DISK_IMG)
 
 FORCE:
@@ -163,15 +167,26 @@ $(DISK_IMG): $(BOOT_BIN) $(STAGE2_BIN) $(KERNEL_BIN)
 
 # Run
 
-run: $(DISK_IMG)
-	$(QEMU) -drive format=raw,file=$(DISK_IMG)
+run: $(DISK_IMG) $(HELLO_MODULE)
+	$(QEMU) -drive format=raw,file=$(DISK_IMG) -fw_cfg name=opt/yastra/hello,file=$(HELLO_MODULE)
+
+# The module is built separately and provided to QEMU at boot.
+
+$(BUILD_DIR)/modules/hello.o: modules/hello.S include/kernel/module/abi.h
+	mkdir -p $(@D)
+	$(CC) -m32 -Iinclude -c $< -o $@
+
+$(HELLO_MODULE): $(BUILD_DIR)/modules/hello.o
+	$(OBJCOPY) -O binary -j .text $< $@
+
+modules: $(HELLO_MODULE)
 
 # Clean
 
 clean:
 	rm -rf $(BUILD_DIR)
 
--include $(DEPFILES)
+-include $(DEPFILES) $(USER_DEPFILES)
 
 # User program
 
@@ -179,8 +194,8 @@ $(BUILD_DIR)/user/%.o: user/%.c
 	mkdir -p $(@D)
 	$(CC) -m32 -ffreestanding -fno-pie \
 	      -fno-stack-protector -fno-builtin \
-	      -Iuser/include \
-	      -Wall -Wextra -c $< -o $@
+	      -Iuser/include -Iinclude \
+	      -MMD -MP -Wall -Wextra -c $< -o $@
 
 $(USER_ELF): $(USER_OBJ) linker/user.ld
 	mkdir -p $(@D)

@@ -1,3 +1,4 @@
 #pragma once
 
-void shell_execute(const char* cmd);
+void shell_execute(char* line, char* current_directory);
+void shell_prompt(const char* current_directory);

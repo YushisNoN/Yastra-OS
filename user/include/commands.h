@@ -10,5 +10,10 @@ void command_clear(void);
 void command_uptime(void);
 void command_version(void);
 void command_exit(void);
+void command_ls(const char* path);
+void command_mkdir(const char* path);
+void command_cat(const char* path);
+void command_write(const char* path, const char* text);
+void command_module(const char* action, const char* path);
 
 #endif
