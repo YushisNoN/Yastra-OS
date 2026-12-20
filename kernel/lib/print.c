@@ -50,6 +50,9 @@ int console_unregister_serial(const console_driver_t* driver) {
 }
 
 int console_select(unsigned int output) {
+    if (output == CONSOLE_QUERY) {
+        return serial_active ? CONSOLE_SERIAL : CONSOLE_VGA;
+    }
     if (output == CONSOLE_VGA) {
         serial_active = 0;
         vga_follow_output();

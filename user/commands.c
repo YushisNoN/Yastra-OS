@@ -1,5 +1,11 @@
 #include "include/commands.h"
 #include "include/syscall.h"
+#include "include/about_portrait.h"
+
+#define YASTRA_VERSION "0.1"
+
+static void print_column(const char* text, unsigned int width);
+static void print_number_column(unsigned int number, unsigned int width);
 
 int string_equal(const char* a, const char* b) {
     while (*a && *b) {
@@ -45,8 +51,36 @@ void command_help(void) {
 }
 
 void command_about(void) {
-    user_print("MyOS\n");
-    user_print("Modular x86 operating system.\n");
+    static const char* const info[] = {
+        "Yastra OS",
+        "---------",
+        "Version       " YASTRA_VERSION,
+        "Architecture  x86 (32-bit)",
+        "ITMO Operating Systems course",
+        "ELF32 kernel modules",
+        "Round-robin / Yastra scheduler",
+        "RAMFS / read-only USTAR",
+        "VGA / COM1 consoles",
+    };
+
+    const int serial = user_console(CONSOLE_QUERY) == CONSOLE_SERIAL;
+    const char* const* portrait = serial ? about_portrait_braille : about_portrait_ascii;
+    const unsigned int portrait_rows = serial
+        ? sizeof(about_portrait_braille) / sizeof(about_portrait_braille[0])
+        : sizeof(about_portrait_ascii) / sizeof(about_portrait_ascii[0]);
+    const unsigned int art_column = serial ? 46 : 40;
+    const unsigned int info_rows = sizeof(info) / sizeof(info[0]);
+    const unsigned int first_info = (portrait_rows - info_rows) / 2;
+    for (unsigned int i = 0; i < portrait_rows; i++) {
+        const char* art = portrait[i];
+        if (i >= first_info && i - first_info < info_rows) {
+            print_column(art, art_column);
+            user_print(info[i - first_info]);
+        } else {
+            user_print(art);
+        }
+        user_write('\n');
+    }
 }
 
 void command_clear(void) {
@@ -60,7 +94,7 @@ void command_uptime(void) {
 }
 
 void command_version(void) {
-    user_print("MyOS v0.1\n");
+    user_print("MyOS v" YASTRA_VERSION "\n");
 }
 
 void command_exit(void) {
@@ -146,9 +180,6 @@ void command_write(const char* path, const char* text) {
         user_print("write: cannot write file\n");
     }
 }
-
-static void print_column(const char* text, unsigned int width);
-static void print_number_column(unsigned int number, unsigned int width);
 
 static void list_modules(unsigned int operation) {
     const unsigned int name_width = MODULE_NAME_MAX - 1;
@@ -353,10 +384,11 @@ void command_sheduler(const char* argument) {
 
 static void print_column(const char* text, unsigned int width) {
     while (*text) {
-        user_write(*text++);
-        if (width) {
+        // ASCII and Braille occupy one cell per code point, not per UTF-8 byte.
+        if (width && ((unsigned char)*text & 0xC0) != 0x80) {
             width--;
         }
+        user_write(*text++);
     }
     while (width) {
         user_write(' ');

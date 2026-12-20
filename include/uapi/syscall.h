@@ -67,6 +67,7 @@ typedef struct {
 #define STORAGE_MOUNT   1
 #define STORAGE_UNMOUNT 2
 
+#define CONSOLE_QUERY     0
 #define CONSOLE_VGA       1
 #define CONSOLE_SERIAL    2
 
