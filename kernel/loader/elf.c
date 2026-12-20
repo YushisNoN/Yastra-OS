@@ -2,6 +2,8 @@
     #include "kernel/process/process.h"
     #include "memory/paging.h"
 
+    #define ELF_USER_PAGE_LIMIT 256U
+
     int elf_validate(const elf32_header_t* header) {
         if(header->magic != ELF_MAGIC) {
             return 0;
@@ -88,7 +90,7 @@
             return 0;
         }
 
-        if (segment_end > 0xC0000000) {
+        if (segment->memory_size && segment->virtual_address < USER_CODE_BASE) {
             return 0;
         }
 
@@ -109,6 +111,8 @@
             return 0;
         }
 
+        unsigned int loaded_pages = 0;
+        int has_entry = 0;
         for (unsigned int i = 0; i < header->phnum; i++) {
             elf32_program_header_t segment;
 
@@ -131,15 +135,19 @@
 
             unsigned int segment_end =
                 segment.virtual_address + segment.memory_size;
+            loaded_pages += (segment_end - 1) / PAGE_SIZE - segment.virtual_address / PAGE_SIZE + 1;
+            if (loaded_pages > ELF_USER_PAGE_LIMIT) {
+                return 0;
+            }
 
             if ((segment.flags & ELF_PF_X) &&
                 header->entry >= segment.virtual_address &&
                 header->entry < segment_end) {
-                return 1;
+                has_entry = 1;
             }
         }
 
-        return 0;
+        return has_entry;
     }
 
     int elf_load_segment(struct process* process, const void* file, const elf32_program_header_t* segment) {

@@ -1,19 +1,15 @@
 #include <stdarg.h>
 #include "idt.h"
 #include "print.h"
-#include "shell.h"
 #include "pit.h"
 #include "e820.h"
 #include "memory/pmm.h"
 #include "memory/heap.h"
 #include "memory/paging.h"
-#include "memory/vmm.h"
 #include "kernel/process/process.h"
 #include "kernel/process/scheduler.h"
 #include "kernel/gdt/tss.h"
 #include "kernel/fs/ramfs.h"
-#include "kernel/core/module.h"
-#include "kernel/core/symbols.h"
 #include "kernel/module/module.h"
 
 extern unsigned char __bss_start[];
@@ -22,43 +18,36 @@ extern unsigned char _kernel_end[];
 
 extern unsigned char _binary_user_elf_start[];
 extern unsigned char _binary_user_elf_end[];
-extern unsigned char _binary_demo_ko_start[];
-extern unsigned char _binary_demo_ko_end[];
+extern unsigned char _binary_demo_elf_start[];
+extern unsigned char _binary_demo_elf_end[];
+extern unsigned char _binary_worker_elf_start[];
+extern unsigned char _binary_worker_elf_end[];
 
 int cursor_offset = 0;
-unsigned short* video_memory = (unsigned short*) 0xB8000;
+unsigned short* video_memory = (unsigned short*)0xC00B8000;
 struct boot_info boot_info; 
 
-static void run_elf_demo(void) {
-    vfs_node_t* root = ramfs_root();
-    vfs_node_t* directory = vfs_lookup(root, "modules");
-    if (!directory) {
-        directory = ramfs_create_directory(root, "modules");
+static void install_user_program(vfs_node_t* directory, const char* name,
+                                 const unsigned char* image, unsigned int size) {
+    vfs_node_t* file = ramfs_create_file(directory, name);
+    if (file && vfs_write(file, 0, image, size) == (int)size) {
+        file->read_only = 1;
+    } else {
+        kprintf("Could not install /bin/%s\n", name);
     }
+}
+
+static void install_user_programs(void) {
+    vfs_node_t* directory = ramfs_create_directory(ramfs_root(), "bin");
     if (!directory) {
-        kprintf("ELF demo: cannot create module directory\n");
+        kprintf("Could not create /bin\n");
         return;
     }
 
-    vfs_node_t* file = ramfs_create_file(directory, "demo.ko");
-    unsigned int size = (unsigned int)(_binary_demo_ko_end - _binary_demo_ko_start);
-    if (!file || vfs_write(file, 0, _binary_demo_ko_start, size) != (int)size) {
-        kprintf("ELF demo: cannot install module\n");
-        return;
-    }
-    file->read_only = 1;
-
-    symbols_init();
-    symbol_register("kprintf", (unsigned int)kprintf);
-    symbol_register("kmalloc", (unsigned int)kmalloc);
-    symbol_register("kfree", (unsigned int)kfree);
-    if (module_load_file("demo_elf", 1, "/modules/demo.ko") != 0) {
-        kprintf("ELF demo: module load failed\n");
-        return;
-    }
-    if (module_unload("demo_elf") != 0) {
-        kprintf("ELF demo: module unload failed\n");
-    }
+    install_user_program(directory, "demo", _binary_demo_elf_start,
+                         (unsigned int)(_binary_demo_elf_end - _binary_demo_elf_start));
+    install_user_program(directory, "worker", _binary_worker_elf_start,
+                         (unsigned int)(_binary_worker_elf_end - _binary_worker_elf_start));
 }
 
 void kernel_main(struct boot_info* info) {
@@ -81,20 +70,23 @@ void kernel_main(struct boot_info* info) {
     if (ramfs_init() != 0) {
         kprintf("RAMFS initialization failed!\n");
     } else {
-        module_import_demo();
-        run_elf_demo();
+        install_user_programs();
+        module_import_serial();
     }
 
     idt_init();
-    if(vmm_add_region(0x40000000,0x40010000,VMA_READ | VMA_WRITE) != 0) {
-        kprintf("VMA registration FAILED!\n");
-    }
 
     pit_init(100);
     kb_init();
 
     scheduler_init();
     process_t* idle = process_create_idle();
+    if (!idle) {
+        kprintf("Could not create idle process\n");
+        while (1) {
+            __asm__ volatile("hlt");
+        }
+    }
     scheduler_set_idle(idle);
 
     process_t* user_process = process_create_user(_binary_user_elf_start,

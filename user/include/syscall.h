@@ -10,8 +10,12 @@ static inline int user_syscall(unsigned int number, unsigned int arg1,
     return result;
 }
 
+static inline void user_exit_status(int status) {
+    user_syscall(SYS_EXIT, (unsigned int)status, 0, 0);
+}
+
 static inline void user_exit(void) {
-    __asm__ volatile ("int $0x80":: "a"(SYS_EXIT): "memory");
+    user_exit_status(0);
 }
 
 static inline void user_write(char c) {
@@ -21,6 +25,18 @@ static inline void user_write(char c) {
 static inline void user_print(const char* str) {
     while(*str) {
         user_write(*str++);
+    }
+}
+
+static inline void user_print_uint(unsigned int value) {
+    char digits[10];
+    unsigned int count = 0;
+    do {
+        digits[count++] = (char)('0' + value % 10);
+        value /= 10;
+    } while (value);
+    while (count) {
+        user_write(digits[--count]);
     }
 }
 
@@ -64,4 +80,20 @@ static inline int user_mkdir(const char* path) {
 
 static inline int user_module(unsigned int operation, const char* path) {
     return user_syscall(SYS_MODULE, operation, (unsigned int)path, 0);
+}
+
+static inline int user_console(unsigned int output) {
+    return user_syscall(SYS_CONSOLE, output, 0, 0);
+}
+
+static inline int user_spawn(const char* path) {
+    return user_syscall(SYS_SPAWN, (unsigned int)path, 0, 0);
+}
+
+static inline int user_wait(int pid, int* status) {
+    return user_syscall(SYS_WAIT, (unsigned int)pid, (unsigned int)status, 0);
+}
+
+static inline int user_getpid(void) {
+    return user_syscall(SYS_GETPID, 0, 0, 0);
 }

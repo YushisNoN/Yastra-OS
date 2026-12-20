@@ -12,12 +12,18 @@
 #define SYS_READDIR     10
 #define SYS_MKDIR       11
 #define SYS_MODULE      12
+#define SYS_SPAWN       13
+#define SYS_WAIT        14
+#define SYS_GETPID      15
+#define SYS_CONSOLE     16
+
+#define PROCESS_STATUS_PAGE_FAULT 139
 
 #define MODULE_LOAD       1
 #define MODULE_UNLOAD     2
-#define MODULE_OPEN       3
-#define MODULE_CALL       4
-#define MODULE_CLOSE      5
+
+#define CONSOLE_VGA       1
+#define CONSOLE_SERIAL    2
 
 #define MODULE_OK              0
 #define MODULE_UNAVAILABLE    -1

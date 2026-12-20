@@ -4,6 +4,7 @@ LD = ld
 ASM = nasm
 OBJCOPY = objcopy
 QEMU = qemu-system-i386 -no-reboot -d int,cpu_reset -D qemu.log
+QEMU_SERIAL ?= stdio
 
 BUILD_DIR = build
 
@@ -43,14 +44,13 @@ ASM_OBJ = \
     $(BUILD_DIR)/kernel/process/process_start_asm.o \
     $(BUILD_DIR)/kernel/arch/x86/interrupts/syscall_asm.o \
     $(BUILD_DIR)/user/user_elf.o \
-    $(BUILD_DIR)/kernel/core/modules/demo_ko.o
+    $(BUILD_DIR)/user/programs_elf.o
 
 C_OBJ = \
     $(BUILD_DIR)/kernel/core/kernel.o \
     $(BUILD_DIR)/kernel/arch/x86/interrupts/idt.o \
     $(BUILD_DIR)/kernel/arch/x86/fw_cfg.o \
     $(BUILD_DIR)/kernel/lib/print.o \
-    $(BUILD_DIR)/kernel/shell/shell.o \
     $(BUILD_DIR)/kernel/arch/x86/memory/heap/heap.o \
     $(BUILD_DIR)/kernel/arch/x86/timer/pit.o \
     $(BUILD_DIR)/kernel/arch/x86/memory/pmm/pmm.o \
@@ -67,7 +67,6 @@ C_OBJ = \
     $(BUILD_DIR)/kernel/module/module.o \
     $(BUILD_DIR)/kernel/loader/elf.o \
     $(BUILD_DIR)/kernel/core/module.o \
-    $(BUILD_DIR)/kernel/core/modules/demo.o \
     $(BUILD_DIR)/kernel/loader/elf_module.o \
     $(BUILD_DIR)/kernel/core/symbols.o
 
@@ -82,12 +81,14 @@ USER_OBJ = \
     $(BUILD_DIR)/user/init.o \
     $(BUILD_DIR)/user/shell.o \
     $(BUILD_DIR)/user/commands.o
-USER_DEPFILES = $(USER_OBJ:.o=.d)
+USER_DEMO_OBJ = $(BUILD_DIR)/user/demo.o
+USER_WORKER_OBJ = $(BUILD_DIR)/user/worker.o
+USER_DEMO = $(BUILD_DIR)/demo.elf
+USER_WORKER = $(BUILD_DIR)/worker.elf
+USER_DEPFILES = $(USER_OBJ:.o=.d) $(USER_DEMO_OBJ:.o=.d) $(USER_WORKER_OBJ:.o=.d)
 KERNEL_SECTORS = $(BUILD_DIR)/kernel_sectors.inc
 DISK_IMG = $(BUILD_DIR)/disk.img
-HELLO_MODULE = $(BUILD_DIR)/modules/hello.mod
-MODULE_ELF = $(BUILD_DIR)/demo.ko
-MODULE_OBJ = $(BUILD_DIR)/kernel/core/modules/demo_ko.o
+SERIAL_MODULE = $(BUILD_DIR)/modules/serial.ko
 
 USER_ELF_OBJ = $(BUILD_DIR)/user/user_elf.o
 
@@ -134,6 +135,10 @@ $(USER_ELF_OBJ): $(USER_ELF)
 	mkdir -p $(@D)
 	cd $(BUILD_DIR) && ld -m elf_i386 -r -b binary user.elf -o user/user_elf.o
 
+$(BUILD_DIR)/user/programs_elf.o: $(USER_DEMO) $(USER_WORKER)
+	mkdir -p $(@D)
+	cd $(BUILD_DIR) && $(LD) -m elf_i386 -r -b binary demo.elf worker.elf -o user/programs_elf.o
+
 $(BUILD_DIR)/kernel/arch/x86/interrupts/syscall_asm.o: kernel/arch/x86/interrupts/syscall_asm.asm
 	mkdir -p $(@D)
 	$(ASM) -f elf32 $< -o $@
@@ -174,50 +179,50 @@ $(DISK_IMG): $(BOOT_BIN) $(STAGE2_BIN) $(KERNEL_BIN)
 
 # Run
 
-run: $(DISK_IMG) $(HELLO_MODULE)
-	$(QEMU) -drive format=raw,file=$(DISK_IMG) -fw_cfg name=opt/yastra/hello,file=$(HELLO_MODULE)
+run: $(DISK_IMG) $(SERIAL_MODULE)
+	$(QEMU) -drive format=raw,file=$(DISK_IMG) -serial $(QEMU_SERIAL) \
+	        -fw_cfg name=opt/yastra/serial,file=$(SERIAL_MODULE)
 
 # The module is built separately and provided to QEMU at boot.
 
-$(BUILD_DIR)/modules/hello.o: modules/hello.S include/kernel/module/abi.h
-	mkdir -p $(@D)
-	$(CC) -m32 -Iinclude -c $< -o $@
-
-$(HELLO_MODULE): $(BUILD_DIR)/modules/hello.o
-	$(OBJCOPY) -O binary -j .text $< $@
-
-modules: $(HELLO_MODULE)
-
-$(MODULE_ELF): kernel/core/modules/demo_dynamic.c
+$(SERIAL_MODULE): modules/serial.c
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -mno-sse -mno-mmx -msoft-float \
 	      -fno-asynchronous-unwind-tables -fno-unwind-tables $< -o $@
 
-$(MODULE_OBJ): $(MODULE_ELF)
-	mkdir -p $(@D)
-	cd $(BUILD_DIR) && $(LD) -m elf_i386 -r -b binary demo.ko -o kernel/core/modules/demo_ko.o
+modules: $(SERIAL_MODULE)
 
 # Clean
 
 clean:
 	rm -rf $(BUILD_DIR)
 
--include $(DEPFILES) $(USER_DEPFILES) $(BUILD_DIR)/demo.d
+-include $(DEPFILES) $(USER_DEPFILES) $(SERIAL_MODULE:.ko=.d)
 
 # User program
 
+USER_CFLAGS = -m32 -ffreestanding -fno-pie -fno-stack-protector -fno-builtin \
+              -Iuser/include -Iinclude -MMD -MP -Wall -Wextra
+
 $(BUILD_DIR)/user/%.o: user/%.c
 	mkdir -p $(@D)
-	$(CC) -m32 -ffreestanding -fno-pie \
-	      -fno-stack-protector -fno-builtin \
-	      -Iuser/include -Iinclude \
-	      -MMD -MP -Wall -Wextra -c $< -o $@
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(USER_WORKER_OBJ): user/demo.c
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -DYASTRA_WORKER -c $< -o $@
+
+$(USER_DEMO): $(USER_DEMO_OBJ) linker/user.ld
+	$(LD) -m elf_i386 -T linker/user.ld -o $@ $(USER_DEMO_OBJ)
+
+$(USER_WORKER): $(USER_WORKER_OBJ) linker/user.ld
+	$(LD) -m elf_i386 -T linker/user.ld -o $@ $(USER_WORKER_OBJ)
 
 $(USER_ELF): $(USER_OBJ) linker/user.ld
 	mkdir -p $(@D)
 	$(LD) -m elf_i386 -T linker/user.ld -o $@ $(USER_OBJ)
 
-user: $(USER_ELF)
+user: $(USER_ELF) $(USER_DEMO) $(USER_WORKER)
 
 
 # Host filesystem tests

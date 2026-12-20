@@ -1,7 +1,7 @@
 #include "idt.h"
 #include "../../../drivers/keyboard/keyboard.h"
 #include "print.h"
-#include "shell.h"
+#include "kernel/console.h"
 #include "memory/vmm.h"
 #include "kernel/syscall/syscall.h"
 #include "kernel/process/process.h"
@@ -217,7 +217,7 @@ void keyboard_handler_main(void) {
             return;
         }
 
-        if (extended_code) {
+        if (extended_code && console_is_vga()) {
             switch (scancode) {
                 case 0x4B: // Стрелка влево
                     if (cursor_offset > 0) cursor_offset--;
@@ -229,7 +229,7 @@ void keyboard_handler_main(void) {
             update_cursor(cursor_offset);
             extended_code = 0;
         } 
-        else {
+        else if (!extended_code) {
             char ascii = shift_pressed ? shift_keyboard_map[scancode]  : keyboard_map[scancode];
             if (ascii != 0) {
                 keyboard_buffer_push(ascii);
@@ -238,6 +238,7 @@ void keyboard_handler_main(void) {
                 return;
             }
         }
+        extended_code = 0;
     }
     write_port(0x20, 0x20);
 }
@@ -246,6 +247,11 @@ void page_fault_handler(unsigned int error_code) {
     unsigned int fault_address;
 
     __asm__ volatile("mov %%cr2, %0" : "=r"(fault_address));
+
+    if ((error_code & (1U << 2)) && current_process && current_process->type == PROCESS_USER) {
+        kprintf("User page fault in PID %u at %u\n", current_process->pid, fault_address);
+        process_exit(PROCESS_STATUS_PAGE_FAULT);
+    }
 
     kprintf("\n[PAGE FAULT]\n");
     kprintf("Address: %u\n", fault_address);

@@ -3,7 +3,6 @@
 #include "kernel/process/context.h"
 #include "kernel/loader/elf.h"
 #include "kernel/gdt/tss.h"
-#include "kernel/module/module.h"
 #include "memory/pmm.h"
 #include "memory/paging.h"
 #include "memory/heap.h"
@@ -15,7 +14,8 @@ extern void process_start(void);
 extern void process_start_user(void);
 
 process_t *current_process = NULL;
-process_t* pending_destroy = NULL;
+static process_t* terminated_processes;
+static unsigned char kernel_stack_slots[KERNEL_STACK_LIMIT];
 static unsigned int next_pid = 1;
 
 static void idle_main(void) {
@@ -24,20 +24,66 @@ static void idle_main(void) {
     }
 }
 
-process_t *process_create(unsigned int entry_point) {
-    process_t *process = kmalloc(sizeof(process_t));
+static int allocate_kernel_stack(process_t* process) {
+    unsigned int slot = 0;
+    while (slot < KERNEL_STACK_LIMIT && kernel_stack_slots[slot]) {
+        slot++;
+    }
+    if (slot == KERNEL_STACK_LIMIT) {
+        return 0;
+    }
+
+    unsigned int physical = pmm_alloc_page();
+    if (!physical) {
+        return 0;
+    }
+
+    // The bootstrap page table for this range is shared by every process.
+    unsigned int address = KERNEL_STACK_BASE + slot * KERNEL_STACK_SLOT;
+    if (paging_map_page(address, physical, PAGE_WRITABLE) != 0) {
+        pmm_free_page(physical);
+        return 0;
+    }
+
+    kernel_stack_slots[slot] = 1;
+    process->kernel_stack = address;
+    process->kernel_stack_physical = physical;
+    process->kernel_stack_top = address + PAGE_SIZE;
+    memset((void*)address, 0, PAGE_SIZE);
+    return 1;
+}
+
+static void release_process_memory(process_t* process) {
+    if (process->address_space.page_directory_physical) {
+        address_space_destroy(&process->address_space);
+    }
+    process_free_user_pages(process);
+
+    if (process->kernel_stack) {
+        unsigned int slot = (process->kernel_stack - KERNEL_STACK_BASE) / KERNEL_STACK_SLOT;
+        paging_unmap_page(process->kernel_stack);
+        pmm_free_page(process->kernel_stack_physical);
+        kernel_stack_slots[slot] = 0;
+        process->kernel_stack = 0;
+    }
+}
+
+process_t* process_create(unsigned int entry_point) {
+    if (next_pid > 0x7FFFFFFFU) {
+        return NULL;
+    }
+
+    process_t* process = kmalloc(sizeof(process_t));
     if (!process) {
         return NULL;
     }
-    memset(process, 0, sizeof(process_t));
+    memset(process, 0, sizeof(*process));
 
-    if(address_space_create(&process->address_space) != 0) {
-        kfree(process);
-        return NULL;
-    }
-
-    if(address_space_map_page(&process->address_space, 0x8000, 0x8000, PAGE_WRITABLE) != 0) {
-        address_space_destroy(&process->address_space);
+    // The boot GDT still lives in the stage-2 page and needs a supervisor mapping.
+    if (address_space_create(&process->address_space) != 0 ||
+        address_space_map_page(&process->address_space, 0x8000, 0x8000, PAGE_WRITABLE) != 0 ||
+        !allocate_kernel_stack(process)) {
+        release_process_memory(process);
         kfree(process);
         return NULL;
     }
@@ -46,95 +92,11 @@ process_t *process_create(unsigned int entry_point) {
     process->state = PROCESS_READY;
     process->type = PROCESS_KERNEL;
     process->pid = next_pid++;
-    process->user_pages = NULL;
 
-    process->kernel_stack = KERNEL_STACK_BASE + (process->pid - 1) * KERNEL_STACK_SLOT;
-
-    process->kernel_stack_top = process->kernel_stack + PAGE_SIZE;
-
-    unsigned int stack_physical = pmm_alloc_page();
-    process->kernel_stack_physical = stack_physical;
-    if(!stack_physical) {
-        address_space_destroy(&process->address_space);
-        kfree(process);
-        return NULL;
-    }
-    unsigned int user_stack_physical = pmm_alloc_page();
-    if (!user_stack_physical) {
-        address_space_destroy(&process->address_space);
-        pmm_free_page(process->kernel_stack_physical);
-        kfree(process);
-        return NULL;
-    }
-
-    process->user_stack_physical = user_stack_physical;
-    if(address_space_map_page(&process->address_space,
-                            USER_STACK_BASE,
-                            user_stack_physical,
-                            PAGE_WRITABLE | PAGE_USER) != 0) {
-        pmm_free_page(user_stack_physical);
-        pmm_free_page(process->kernel_stack_physical);
-        address_space_destroy(&process->address_space);
-        kfree(process);
-        return NULL;
-
-    }
-
-    void* stack = paging_map_temporary(stack_physical);
-    if(!stack) {
-        pmm_free_page(stack_physical);
-        address_space_destroy(&process->address_space);
-        pmm_free_page(process->user_stack_physical);
-        
-        kfree(process);
-        return NULL;
-    }
-
-    memset(stack, 0, PAGE_SIZE);
-    paging_unmap_temporary();
-
-    if (address_space_map_page(
-            &process->address_space,
-            process->kernel_stack,
-            stack_physical,
-            PAGE_WRITABLE
-        ) != 0) {
-        pmm_free_page(stack_physical);
-        pmm_free_page(process->user_stack_physical);
-        
-        address_space_destroy(&process->address_space);
-        kfree(process);
-        return NULL;
-    }
-
-    if(address_space_map_page(&process->address_space, 0xB8000, 0xB8000, PAGE_WRITABLE | PAGE_USER) != 0)  {
-        pmm_free_page(stack_physical);
-        address_space_destroy(&process->address_space);
-        pmm_free_page(process->user_stack_physical);
-        
-        kfree(process);
-        return NULL;
-    }
-
-    stack = paging_map_temporary(stack_physical);
-    if(!stack) {
-        pmm_free_page(stack_physical);
-        pmm_free_page(process->user_stack_physical);
-        
-        address_space_destroy(&process->address_space);
-        kfree(process);
-        return NULL;
-    }
-
-    unsigned int* stack_frame = (unsigned int*)((unsigned int)stack +  PAGE_SIZE - 52);
-    for(unsigned int i = 0; i < 8; i++) {
-        stack_frame[i] = 0;
-    }
+    process->saved_kernel_esp = process->kernel_stack_top - 52;
+    unsigned int* stack_frame = (unsigned int*)process->saved_kernel_esp;
     stack_frame[8] = (unsigned int)process_start;
     stack_frame[9] = entry_point;
-    process->saved_kernel_esp = process->kernel_stack + PAGE_SIZE - 52;
-
-    paging_unmap_temporary();
     return process;
 }
 
@@ -178,30 +140,50 @@ void process_switch_to(process_t* process) {
     
 }
 
-void process_exit(void) {
-    if(!current_process) {
-        return;
-    }
-    process_t* terminated = current_process;
-    terminated->state = PROCESS_TERMINATED;
-    if (terminated->module_handle) {
-        module_release(&terminated->module_handle);
-    }
-
-    scheduler_remove(terminated);
-    scheduler_defer_destroy(terminated);
-
-    process_t* next = scheduler_next();
-
-    if(next) {
-        process_switch_to(next);
-    }
-    
-    while(1) {
-        __asm__ volatile("cli; hlt");
+void process_reap_terminated(void) {
+    while (terminated_processes) {
+        process_t* dead = terminated_processes;
+        terminated_processes = dead->next;
+        dead->next = NULL;
+        release_process_memory(dead);
+        if (!dead->parent) {
+            kfree(dead);
+        }
     }
 }
 
+void process_exit(int status) {
+    process_t* terminated = current_process;
+    if (!terminated) {
+        return;
+    }
+
+    while (terminated->children) {
+        process_t* child = terminated->children;
+        terminated->children = child->sibling;
+        child->parent = NULL;
+        child->sibling = NULL;
+        if (child->state == PROCESS_TERMINATED && !child->kernel_stack) {
+            kfree(child);
+        }
+    }
+    memset(terminated->files, 0, sizeof(terminated->files));
+
+    terminated->exit_status = status;
+    terminated->state = PROCESS_TERMINATED;
+    if (terminated->parent && terminated->parent->waiting_pid == terminated->pid) {
+        scheduler_unblock(terminated->parent);
+    }
+
+    scheduler_remove(terminated);
+    terminated->next = terminated_processes;
+    terminated_processes = terminated;
+    process_switch_to(scheduler_next());
+
+    while (1) {
+        __asm__ volatile("cli; hlt");
+    }
+}
 
 process_t* process_create_user(const unsigned char* program, unsigned int size) {
     if (!program || size == 0) {
@@ -213,37 +195,71 @@ process_t* process_create_user(const unsigned char* program, unsigned int size) 
         return NULL;
     }
 
-    if (!elf_load_image(process, program, size)) {
-        process_free_user_pages(process);
-        address_space_destroy(&process->address_space);
-        pmm_free_page(process->kernel_stack_physical);
-        pmm_free_page(process->user_stack_physical);
+    if (!process_allocate_user_page(process, USER_STACK_BASE, PAGE_WRITABLE) ||
+        !elf_load_image(process, program, size)) {
+        release_process_memory(process);
         kfree(process);
         return NULL;
     }
 
-    void* stack = paging_map_temporary(process->kernel_stack_physical);
-    if (!stack) {
-        process_free_user_pages(process);
-        address_space_destroy(&process->address_space);
-        pmm_free_page(process->kernel_stack_physical);
-        pmm_free_page(process->user_stack_physical);
-        kfree(process);
-        return NULL;
-    }
-
-    unsigned int* stack_frame =
-        (unsigned int*)((unsigned int)stack + PAGE_SIZE - 52);
-
+    unsigned int* stack_frame = (unsigned int*)process->saved_kernel_esp;
     stack_frame[8] = (unsigned int)process_start_user;
     stack_frame[9] = process->entry_point;
-
-    paging_unmap_temporary();
-
     process->type = PROCESS_USER;
     scheduler_add(process);
-
     return process;
+}
+
+int process_spawn(const unsigned char* program, unsigned int size) {
+    if (!current_process || current_process->type != PROCESS_USER) {
+        return -1;
+    }
+
+    process_t* child = process_create_user(program, size);
+    if (!child) {
+        return -1;
+    }
+
+    child->parent = current_process;
+    child->sibling = current_process->children;
+    current_process->children = child;
+    return (int)child->pid;
+}
+
+int process_wait(unsigned int pid, int* status) {
+    if (!current_process || !pid) {
+        return -1;
+    }
+
+    process_t* parent = current_process;
+    process_t* child = parent->children;
+    while (child && child->pid != pid) {
+        child = child->sibling;
+    }
+    if (!child) {
+        return -1;
+    }
+
+    // The syscall gate has interrupts disabled while publishing the waiter.
+    parent->waiting_pid = pid;
+    while (child->state != PROCESS_TERMINATED) {
+        scheduler_block_current();
+    }
+    parent->waiting_pid = 0;
+
+    // The child may have exited just before returning here via a switch.
+    process_reap_terminated();
+    if (status) {
+        *status = child->exit_status;
+    }
+    // Other children cannot change this list while the parent is waiting.
+    process_t** link = &parent->children;
+    while (*link != child) {
+        link = &(*link)->sibling;
+    }
+    *link = child->sibling;
+    kfree(child);
+    return (int)pid;
 }
 
 int process_allocate_user_page(process_t* process, unsigned int virtual_address, unsigned int flags) {

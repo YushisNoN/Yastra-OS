@@ -3,6 +3,8 @@
 #include "print.h"
 #include "../../../drivers/keyboard/keyboard.h"
 #include "kernel/process/scheduler.h"
+#include "kernel/console.h"
+#include "kernel/syscall/syscall.h"
 
 extern void irq0_stub(void);
 
@@ -13,6 +15,14 @@ static unsigned int timer_freq = 0;
 
 void pit_irq_handler(void) {
     system_ticks++;
+    for (unsigned int i = 0; i < 16; i++) {
+        int value = console_read_char();
+        if (value < 0) {
+            break;
+        }
+        keyboard_buffer_push((char)value);
+        syscall_wake_reader();
+    }
     write_port(0x20, 0x20);
 
     scheduler_tick();

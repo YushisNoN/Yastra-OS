@@ -14,6 +14,5 @@ process_t* scheduler_remove(process_t* process);
 void scheduler_block_current(void);
 void scheduler_unblock(process_t* process);
 void scheduler_set_idle(process_t* process);
-void scheduler_defer_destroy(process_t* process);
 
 #endif

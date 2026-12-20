@@ -151,6 +151,24 @@ void shell_execute(char* line, char* current_directory) {
     else if(string_equal(cmd, "exit")) {
         command_exit();
     }
+    else if (string_equal(cmd, "console")) {
+        const char* output = next_word(&line);
+        command_console(*line ? "" : output);
+    }
+    else if (string_equal(cmd, "run")) {
+        const char* first = next_word(&line);
+        const char* second = next_word(&line);
+        char first_path[FS_PATH_MAX];
+        char second_path[FS_PATH_MAX];
+        if (!*first || *line) {
+            user_print("Usage: run path [path]\n");
+        } else if (!resolve_path(first, current_directory, first_path) ||
+                   (*second && !resolve_path(second, current_directory, second_path))) {
+            user_print("run: invalid path\n");
+        } else {
+            command_run(first_path, *second ? second_path : 0);
+        }
+    }
     else if (string_equal(cmd, "module")) {
         const char* action = next_word(&line);
         const char* argument = next_word(&line);

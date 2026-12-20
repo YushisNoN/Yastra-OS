@@ -6,6 +6,7 @@
 
 #include "utils/structs.h"
 #include "kernel/loader/elf_module.h"
+#include "kernel/fs/vfs.h"
 
 typedef enum {
     MODULE_UNINITIALIZED,
@@ -39,7 +40,7 @@ kernel_module_t* module_find(const char* name);
 void module_list(void);
 
 
-int module_load_file(const char* name, uint32_t version, const char* path);
+int module_load_node(const char* name, uint32_t version, vfs_node_t* file);
 
 
 #endif

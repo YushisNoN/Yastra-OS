@@ -1,11 +1,9 @@
 #pragma once
 
-extern int prompt_limit;
 extern int cursor_offset;
 extern unsigned short* video_memory;
 
 void update_cursor(int offset);
-void scroll_screen(void);
 void putchar(const char symbol);
 void print_int(int num);
 void video_print(const char* message);

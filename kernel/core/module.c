@@ -2,7 +2,6 @@
 #include "memory/heap.h"
 #include "print.h"
 #include "kernel/fs/vfs.h"
-#include "kernel/fs/ramfs.h"
 
 
 static kernel_module_t* modules[MODULE_MAX_COUNT];
@@ -137,8 +136,12 @@ int module_unload(const char* name) {
     if (!module || module->state != MODULE_ACTIVE)
         return -1;
 
-    if (module->deinit && module->deinit() != 0)
-        return -1;
+    if (module->deinit) {
+        int result = module->deinit();
+        if (result != 0) {
+            return result;
+        }
+    }
 
     loaded_module_t* loaded = find_loaded(module);
 
@@ -202,46 +205,22 @@ void module_list(void) {
     kprintf("Total: %u\n", module_count);
 }
 
-int module_load_file(const char* name, uint32_t version, const char* path) {
-    if (!name || !path) {
-        kprintf("[ELF] Invalid arguments\n");
-        return -1;
-    }
-
-    vfs_node_t* root = ramfs_root();
-    kprintf("[ELF] RAMFS root: %u\n", root);
-
-    vfs_node_t* file = vfs_lookup_path(root, path);
-
-    if (!file) {
-        kprintf("[ELF] File not found: %s\n", path);
-        return -1;
-    }
-
-    kprintf("[ELF] File found, type=%u size=%u\n",
-            file->type, file->size);
-
-    if (file->type != VFS_NODE_FILE || file->size == 0)
+int module_load_node(const char* name, uint32_t version, vfs_node_t* file) {
+    if (!file || file->type != VFS_NODE_FILE || !file->read_only || file->size == 0)
         return -1;
 
     void* buffer = kmalloc(file->size);
     if (!buffer) {
-        kprintf("[ELF] Buffer allocation failed\n");
         return -1;
     }
 
     int bytes_read = vfs_read(file, 0, buffer, file->size);
 
-    kprintf("[ELF] Read: %d / %u\n", bytes_read, file->size);
-
     if (bytes_read < 0 || (unsigned int)bytes_read != file->size) {
         kfree(buffer);
         return -1;
     }
-    kprintf("[ELF] kprintf address: %u\n", symbol_find("kprintf"));
     int result = module_load_elf(name, version, buffer, file->size);
-
-    kprintf("[ELF] Loader result: %d\n", result);
 
     kfree(buffer);
     return result;

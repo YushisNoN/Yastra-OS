@@ -6,10 +6,15 @@
 #include "kernel/pit.h"
 #include "kernel/fs/ramfs.h"
 #include "kernel/module/module.h"
+#include "kernel/console.h"
 #include "memory/paging.h"
+#include "memory/heap.h"
 #include "string.h"
 
-static process_t* keyboard_waiting_process = NULL;
+#define USER_PROGRAM_FILE_LIMIT (32U * 1024U)
+
+static process_t* keyboard_wait_head;
+static process_t* keyboard_wait_tail;
 
 static int copy_user_path(char path[FS_PATH_MAX], unsigned int address) {
     for (unsigned int i = 0; i < FS_PATH_MAX; i++) {
@@ -115,27 +120,56 @@ static int file_readdir(unsigned int fd, unsigned int result) {
     return status;
 }
 
+static int spawn_file(unsigned int user_path) {
+    char path[FS_PATH_MAX];
+    if (!copy_user_path(path, user_path)) {
+        return -1;
+    }
+    vfs_node_t* file = vfs_lookup_path(ramfs_root(), path);
+    if (!file || file->type != VFS_NODE_FILE || !file->size ||
+        file->size > USER_PROGRAM_FILE_LIMIT) {
+        return -1;
+    }
+
+    unsigned int size = file->size;
+    unsigned char* program = kmalloc(size);
+    if (!program) {
+        return -1;
+    }
+    int pid = -1;
+    if (vfs_read(file, 0, program, size) == (int)size) {
+        pid = process_spawn(program, size);
+    }
+    kfree(program);
+    return pid;
+}
+
+static int wait_for_child(unsigned int pid, unsigned int user_status) {
+    if (user_status && !paging_user_range(user_status, sizeof(int), 1)) {
+        return -1;
+    }
+    int status;
+    int result = process_wait(pid, &status);
+    if (result >= 0 && user_status) {
+        memcpy((void*)user_status, &status, sizeof(status));
+    }
+    return result;
+}
+
 static int module_syscall(unsigned int operation, unsigned int user_path) {
     if (!current_process) {
         return MODULE_UNAVAILABLE;
     }
-    int* handle = &current_process->module_handle;
     switch (operation) {
         case MODULE_LOAD: {
             char path[FS_PATH_MAX];
             if (!copy_user_path(path, user_path)) {
                 return MODULE_UNAVAILABLE;
             }
-            return hello_module_load(vfs_lookup_path(ramfs_root(), path));
+            return module_load_serial(vfs_lookup_path(ramfs_root(), path));
         }
         case MODULE_UNLOAD:
-            return hello_module_unload();
-        case MODULE_OPEN:
-            return module_acquire(handle);
-        case MODULE_CALL:
-            return module_call(*handle);
-        case MODULE_CLOSE:
-            return module_release(handle);
+            return module_unload_serial();
         default:
             return MODULE_UNAVAILABLE;
     }
@@ -145,7 +179,7 @@ int syscall_handler(unsigned int syscall_number, unsigned int arg1,
                     unsigned int arg2, unsigned int arg3) {
     switch(syscall_number) {
         case SYS_EXIT:
-            process_exit();
+            process_exit((int)arg1);
             return 0;
 
         case SYS_WRITE:
@@ -154,23 +188,16 @@ int syscall_handler(unsigned int syscall_number, unsigned int arg1,
         
         case SYS_READ: {
             int c;
-
-            while (1) {
-                keyboard_waiting_process = current_process;
-
-                c = keyboard_buffer_pop();
-
-                if (c >= 0) {
-                    keyboard_waiting_process = NULL;
-                    return c;
+            while ((c = keyboard_buffer_pop()) < 0) {
+                if (keyboard_wait_tail) {
+                    keyboard_wait_tail->keyboard_next = current_process;
+                } else {
+                    keyboard_wait_head = current_process;
                 }
-
-                if (keyboard_buffer_pop() >= 0) {
-                    continue;
-                }
-
+                keyboard_wait_tail = current_process;
                 scheduler_block_current();
             }
+            return c;
         }
         case SYS_CLEAR:
             clear_screen();
@@ -202,18 +229,31 @@ int syscall_handler(unsigned int syscall_number, unsigned int arg1,
         }
         case SYS_MODULE:
             return module_syscall(arg1, arg2);
+        case SYS_SPAWN:
+            return spawn_file(arg1);
+        case SYS_WAIT:
+            return wait_for_child(arg1, arg2);
+        case SYS_GETPID:
+            return current_process ? (int)current_process->pid : -1;
+        case SYS_CONSOLE:
+            return console_select(arg1);
         default:
             return -1;
     }
 }
 
 void syscall_wake_reader(void) {
-    if(keyboard_waiting_process) {
-        scheduler_unblock(keyboard_waiting_process);
-        keyboard_waiting_process = NULL;
+    process_t* reader = keyboard_wait_head;
+    if (reader) {
+        keyboard_wait_head = reader->keyboard_next;
+        if (!keyboard_wait_head) {
+            keyboard_wait_tail = NULL;
+        }
+        reader->keyboard_next = NULL;
+        scheduler_unblock(reader);
     }
 }
 
 int syscall_reader_waiting(void) {
-    return keyboard_waiting_process != NULL;
+    return keyboard_wait_head != NULL;
 }

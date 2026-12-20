@@ -5,9 +5,9 @@
 #include "memory/pmm.h"
 #include "kernel/fs/vfs.h"
 
-#define KERNEL_STACK_BASE 0xC0401000
-#define KERNEL_STACK_SIZE PAGE_SIZE
+#define KERNEL_STACK_BASE 0xFF901000
 #define KERNEL_STACK_SLOT (2 * PAGE_SIZE)
+#define KERNEL_STACK_LIMIT 64
 
 #define USER_CODE_BASE    0x00400000
 #define USER_STACK_BASE   0xBFFFF000
@@ -46,16 +46,20 @@ typedef struct process {
     address_space_t address_space;
     process_page_t* user_pages;
     process_file_t files[PROCESS_FILE_LIMIT];
-    int module_handle;
     
     unsigned int kernel_stack;
     unsigned int kernel_stack_physical;
-    unsigned int user_stack_physical;
     unsigned int kernel_stack_top;
     unsigned int entry_point;
     unsigned int saved_kernel_esp;
 
     struct process* next;
+    struct process* parent;
+    struct process* children;
+    struct process* sibling;
+    struct process* keyboard_next;
+    unsigned int waiting_pid;
+    int exit_status;
 } process_t;
 
 
@@ -64,8 +68,11 @@ process_t *process_create(unsigned int entry_point);
 extern process_t *current_process;
 
 void process_switch_to(process_t *process);
-void process_exit(void);
+void process_exit(int status);
 process_t* process_create_user(const unsigned char* program, unsigned int size);
+int process_spawn(const unsigned char* program, unsigned int size);
+int process_wait(unsigned int pid, int* status);
+void process_reap_terminated(void);
 
 int process_allocate_user_page(process_t* process, unsigned int virtual_address, unsigned int flags);
 unsigned int process_get_user_page(process_t* process, unsigned int virtual_address);

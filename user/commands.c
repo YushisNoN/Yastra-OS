@@ -21,6 +21,7 @@ void command_help(void) {
         "  mkdir path         Create a directory\n"
         "  cat path           Display a file\n"
         "  write path [text]  Create or replace a file\n"
+        "  run path [path]    Run one or two ELF programs and wait for them\n"
         "\n"
         "System\n"
         "  help               Show this list\n"
@@ -30,6 +31,7 @@ void command_help(void) {
         "  clear              Clear the screen\n"
         "  exit               End the shell session\n"
         "  module             Show module commands\n"
+        "  console vga|serial Select the active console\n"
         "\n"
         "Paths can be absolute (/docs) or relative (docs, ..).\n"
     );
@@ -44,28 +46,9 @@ void command_clear(void) {
     user_clear();
 }
 
-static void print_uint(unsigned int n) {
-    char digits[10];
-    int i = 0;
-
-    if (n == 0) {
-        user_write('0');
-        return;
-    }
-
-    while (n > 0) {
-        digits[i++] = '0' + n % 10;
-        n /= 10;
-    }
-
-    while (i > 0) {
-        user_write(digits[--i]);
-    }
-}
-
 void command_uptime(void) {
     user_print("Uptime: ");
-    print_uint(user_uptime());
+    user_print_uint(user_uptime());
     user_print(" seconds\n");
 }
 
@@ -164,9 +147,6 @@ void command_module(const char* action, const char* path) {
         unsigned int operation;
     } actions[] = {
         {"load", "Module loaded\n", MODULE_LOAD},
-        {"open", "Module opened\n", MODULE_OPEN},
-        {"call", "", MODULE_CALL},
-        {"close", "Module closed\n", MODULE_CLOSE},
         {"unload", "Module unloaded\n", MODULE_UNLOAD},
     };
     for (unsigned int i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
@@ -176,13 +156,13 @@ void command_module(const char* action, const char* path) {
         if (actions[i].operation != MODULE_LOAD && *path) {
             break;
         }
-        int result = user_module(actions[i].operation, *path ? path : "/modules/hello.mod");
+        int result = user_module(actions[i].operation, *path ? path : "/modules/serial.ko");
         switch (result) {
             case MODULE_OK:
                 user_print(actions[i].success);
                 break;
             case MODULE_BUSY:
-                user_print("module: busy, close the handle first\n");
+                user_print("module: console is active, select VGA first\n");
                 break;
             case MODULE_INVALID_IMAGE:
                 user_print("module: invalid or incompatible image\n");
@@ -196,5 +176,56 @@ void command_module(const char* action, const char* path) {
         }
         return;
     }
-    user_print("module load [path] | open | call | close | unload\n");
+    user_print("module load [path] | unload\n");
+}
+
+void command_console(const char* output) {
+    if (string_equal(output, "vga")) {
+        user_console(CONSOLE_VGA);
+        user_print("Console: VGA\n");
+    } else if (string_equal(output, "serial")) {
+        if (user_console(CONSOLE_SERIAL) == 0) {
+            user_print("Console: COM1\n");
+        } else {
+            user_print("console: load the serial module first\n");
+        }
+    } else {
+        user_print("Usage: console vga|serial\n");
+    }
+}
+
+void command_run(const char* first, const char* second) {
+    const char* paths[] = {first, second};
+    int pids[2];
+    unsigned int started = 0;
+    for (unsigned int i = 0; i < 2 && paths[i]; i++) {
+        int pid = user_spawn(paths[i]);
+        if (pid < 0) {
+            user_print("run: cannot start ");
+            user_print(paths[i]);
+            user_write('\n');
+            break;
+        }
+        pids[started++] = pid;
+    }
+
+    for (unsigned int i = 0; i < started; i++) {
+        int status;
+        int pid = pids[i];
+        if (user_wait(pid, &status) < 0) {
+            user_print("run: cannot wait for PID ");
+            user_print_uint((unsigned int)pid);
+        } else {
+            user_print("PID ");
+            user_print_uint((unsigned int)pid);
+            user_print(" exited with status ");
+            if (status < 0) {
+                user_write('-');
+                user_print_uint(0U - (unsigned int)status);
+            } else {
+                user_print_uint((unsigned int)status);
+            }
+        }
+        user_write('\n');
+    }
 }
