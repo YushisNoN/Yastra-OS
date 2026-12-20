@@ -15,8 +15,58 @@ extern void process_start_user(void);
 
 process_t *current_process = NULL;
 static process_t* terminated_processes;
+static process_t* process_list;
 static unsigned char kernel_stack_slots[KERNEL_STACK_LIMIT];
 static unsigned int next_pid = 1;
+
+static void publish_process(process_t* process, const char* path) {
+    const char* name = path;
+    for (const char* ch = path; *ch; ch++) {
+        if (*ch == '/') {
+            name = ch + 1;
+        }
+    }
+    for (unsigned int i = 0; i < sizeof(process->name) - 1 && name[i]; i++) {
+        process->name[i] = name[i] >= ' ' && name[i] <= '~' ? name[i] : '?';
+    }
+    process->all_next = process_list;
+    process_list = process;
+}
+
+static void forget_process(process_t* process) {
+    process_t** link = &process_list;
+    while (*link != process) {
+        link = &(*link)->all_next;
+    }
+    *link = process->all_next;
+    kfree(process);
+}
+
+int process_get_info(unsigned int after_pid, process_info_t* info) {
+    process_t* next = NULL;
+    for (process_t* process = process_list; process; process = process->all_next) {
+        if (process->pid > after_pid) {
+            next = process;
+        } else {
+            // The list is in descending PID order.
+            break;
+        }
+    }
+    if (!next) {
+        return 0;
+    }
+
+    *info = (process_info_t){
+        .pid = next->pid,
+        .parent_pid = next->parent ? next->parent->pid : 0,
+        .state = next->state,
+        .cpu_ticks = next->cpu_ticks,
+        .rr_dispatches = next->rr_dispatches,
+        .yastra_dispatches = next->yastra_dispatches,
+    };
+    memcpy(info->name, next->name, sizeof(info->name));
+    return 1;
+}
 
 static void idle_main(void) {
     while(1) {
@@ -108,6 +158,7 @@ process_t* process_create_idle(void) {
     }
 
     process->type = PROCESS_KERNEL;
+    publish_process(process, "idle");
     return process;
 }
 
@@ -117,6 +168,7 @@ void process_switch_to(process_t* process) {
         return;
     }
 
+    scheduler_note_switch(current_process, process);
     unsigned int* old_esp;
     if(current_process) {
         old_esp = &current_process->saved_kernel_esp;
@@ -147,7 +199,7 @@ void process_reap_terminated(void) {
         dead->next = NULL;
         release_process_memory(dead);
         if (!dead->parent) {
-            kfree(dead);
+            forget_process(dead);
         }
     }
 }
@@ -164,10 +216,15 @@ void process_exit(int status) {
         child->parent = NULL;
         child->sibling = NULL;
         if (child->state == PROCESS_TERMINATED && !child->kernel_stack) {
-            kfree(child);
+            forget_process(child);
         }
     }
-    memset(terminated->files, 0, sizeof(terminated->files));
+    for (unsigned int i = 0; i < PROCESS_FILE_LIMIT; i++) {
+        if (terminated->files[i].node) {
+            terminated->files[i].node->open_count--;
+            terminated->files[i] = (process_file_t){0};
+        }
+    }
 
     terminated->exit_status = status;
     terminated->state = PROCESS_TERMINATED;
@@ -185,7 +242,7 @@ void process_exit(int status) {
     }
 }
 
-process_t* process_create_user(const unsigned char* program, unsigned int size) {
+process_t* process_create_user(const unsigned char* program, unsigned int size, const char* name) {
     if (!program || size == 0) {
         return NULL;
     }
@@ -206,16 +263,17 @@ process_t* process_create_user(const unsigned char* program, unsigned int size) 
     stack_frame[8] = (unsigned int)process_start_user;
     stack_frame[9] = process->entry_point;
     process->type = PROCESS_USER;
+    publish_process(process, name);
     scheduler_add(process);
     return process;
 }
 
-int process_spawn(const unsigned char* program, unsigned int size) {
+int process_spawn(const unsigned char* program, unsigned int size, const char* name) {
     if (!current_process || current_process->type != PROCESS_USER) {
         return -1;
     }
 
-    process_t* child = process_create_user(program, size);
+    process_t* child = process_create_user(program, size, name);
     if (!child) {
         return -1;
     }
@@ -258,7 +316,7 @@ int process_wait(unsigned int pid, int* status) {
         link = &(*link)->sibling;
     }
     *link = child->sibling;
-    kfree(child);
+    forget_process(child);
     return (int)pid;
 }
 

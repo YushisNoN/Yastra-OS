@@ -4,6 +4,7 @@
 #include "memory/address_space.h"
 #include "memory/pmm.h"
 #include "kernel/fs/vfs.h"
+#include "uapi/syscall.h"
 
 #define KERNEL_STACK_BASE 0xFF901000
 #define KERNEL_STACK_SLOT (2 * PAGE_SIZE)
@@ -13,13 +14,6 @@
 #define USER_STACK_BASE   0xBFFFF000
 #define USER_STACK_TOP    0xC0000000
 #define PROCESS_FILE_LIMIT 16
-
-typedef enum {
-    PROCESS_READY,      // 0
-    PROCESS_RUNNING,    // 1
-    PROCESS_BLOCKED,    // 2
-    PROCESS_TERMINATED  // 3
-} process_state_t;
 
 typedef enum {
     PROCESS_KERNEL,
@@ -60,6 +54,14 @@ typedef struct process {
     struct process* keyboard_next;
     unsigned int waiting_pid;
     int exit_status;
+    struct process* all_next;
+    char name[PROCESS_NAME_MAX];
+    unsigned int ready_since;
+    unsigned int last_slice_ticks;
+    unsigned int cpu_ticks;
+    unsigned int rr_dispatches;
+    unsigned int yastra_dispatches;
+    int woke_from_block;
 } process_t;
 
 
@@ -69,10 +71,11 @@ extern process_t *current_process;
 
 void process_switch_to(process_t *process);
 void process_exit(int status);
-process_t* process_create_user(const unsigned char* program, unsigned int size);
-int process_spawn(const unsigned char* program, unsigned int size);
+process_t* process_create_user(const unsigned char* program, unsigned int size, const char* name);
+int process_spawn(const unsigned char* program, unsigned int size, const char* name);
 int process_wait(unsigned int pid, int* status);
 void process_reap_terminated(void);
+int process_get_info(unsigned int after_pid, process_info_t* info);
 
 int process_allocate_user_page(process_t* process, unsigned int virtual_address, unsigned int flags);
 unsigned int process_get_user_page(process_t* process, unsigned int virtual_address);

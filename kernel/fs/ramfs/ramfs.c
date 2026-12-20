@@ -214,6 +214,8 @@ static vfs_node_t* ramfs_create_node(vfs_node_t* parent, const char* name, unsig
     entry->node.type = type;
     entry->node.size = 0;
     entry->node.read_only = 0;
+    entry->node.open_count = 0;
+    entry->node.mounted_root = NULL;
     entry->node.private_data = entry;
     entry->node.operations = &ramfs_operations;
 

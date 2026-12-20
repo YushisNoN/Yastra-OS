@@ -60,9 +60,12 @@ C_OBJ = \
     $(BUILD_DIR)/kernel/arch/x86/memory/address_space.o \
     $(BUILD_DIR)/kernel/process/process.o \
     $(BUILD_DIR)/kernel/process/scheduler.o \
+    $(BUILD_DIR)/kernel/process/yastra.o \
     $(BUILD_DIR)/kernel/gdt/tss.o \
     $(BUILD_DIR)/kernel/syscall/syscall.o \
     $(BUILD_DIR)/kernel/fs/vfs/vfs.o \
+    $(BUILD_DIR)/kernel/fs/block.o \
+    $(BUILD_DIR)/kernel/fs/disk.o \
     $(BUILD_DIR)/kernel/fs/ramfs/ramfs.o \
     $(BUILD_DIR)/kernel/module/module.o \
     $(BUILD_DIR)/kernel/loader/elf.o \
@@ -89,6 +92,8 @@ USER_DEPFILES = $(USER_OBJ:.o=.d) $(USER_DEMO_OBJ:.o=.d) $(USER_WORKER_OBJ:.o=.d
 KERNEL_SECTORS = $(BUILD_DIR)/kernel_sectors.inc
 DISK_IMG = $(BUILD_DIR)/disk.img
 SERIAL_MODULE = $(BUILD_DIR)/modules/serial.ko
+ATA_MODULE = $(BUILD_DIR)/modules/ata.ko
+STORAGE_IMAGE ?= $(BUILD_DIR)/storage.img
 
 USER_ELF_OBJ = $(BUILD_DIR)/user/user_elf.o
 
@@ -179,25 +184,34 @@ $(DISK_IMG): $(BOOT_BIN) $(STAGE2_BIN) $(KERNEL_BIN)
 
 # Run
 
-run: $(DISK_IMG) $(SERIAL_MODULE)
-	$(QEMU) -drive format=raw,file=$(DISK_IMG) -serial $(QEMU_SERIAL) \
-	        -fw_cfg name=opt/yastra/serial,file=$(SERIAL_MODULE)
+run: $(DISK_IMG) $(SERIAL_MODULE) $(ATA_MODULE) $(STORAGE_IMAGE)
+	$(QEMU) -drive format=raw,if=ide,index=0,file=$(DISK_IMG) \
+	        -drive format=raw,if=ide,index=1,file=$(STORAGE_IMAGE) -serial $(QEMU_SERIAL) \
+	        -fw_cfg name=opt/yastra/serial,file=$(SERIAL_MODULE) \
+	        -fw_cfg name=opt/yastra/ata,file=$(ATA_MODULE)
 
 # The module is built separately and provided to QEMU at boot.
 
-$(SERIAL_MODULE): modules/serial.c
+$(BUILD_DIR)/modules/%.ko: modules/%.c
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -mno-sse -mno-mmx -msoft-float \
 	      -fno-asynchronous-unwind-tables -fno-unwind-tables $< -o $@
 
-modules: $(SERIAL_MODULE)
+modules: $(SERIAL_MODULE) $(ATA_MODULE)
+
+$(BUILD_DIR)/storage/demo: $(USER_DEMO)
+	mkdir -p $(@D)
+	cp $< $@
+
+$(BUILD_DIR)/storage.img: storage/readme.txt $(BUILD_DIR)/storage/demo
+	tar --format=ustar -cf $@ -C storage readme.txt -C $(abspath $(BUILD_DIR)/storage) demo
 
 # Clean
 
 clean:
 	rm -rf $(BUILD_DIR)
 
--include $(DEPFILES) $(USER_DEPFILES) $(SERIAL_MODULE:.ko=.d)
+-include $(DEPFILES) $(USER_DEPFILES) $(SERIAL_MODULE:.ko=.d) $(ATA_MODULE:.ko=.d)
 
 # User program
 

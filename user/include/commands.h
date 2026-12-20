@@ -15,7 +15,12 @@ void command_mkdir(const char* path);
 void command_cat(const char* path);
 void command_write(const char* path, const char* text);
 void command_module(const char* action, const char* path);
+void command_mps(void);
+void command_storage(const char* path, int unmount);
 void command_console(const char* output);
-void command_run(const char* first, const char* second);
+void command_run(const char* first, const char* second, int background);
+void command_wait(const char* argument);
+void command_sheduler(const char* argument);
+void command_ps(void);
 
 #endif

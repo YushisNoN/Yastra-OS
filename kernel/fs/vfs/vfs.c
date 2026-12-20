@@ -30,7 +30,8 @@ vfs_node_t* vfs_lookup(vfs_node_t* directory, const char* name) {
         return NULL;
     }
 
-    return directory->operations->lookup(directory, name);
+    vfs_node_t* child = directory->operations->lookup(directory, name);
+    return child && child->mounted_root ? child->mounted_root : child;
 }
 
 static vfs_node_t* walk_path(vfs_node_t* root, const char* path, unsigned int create_type) {
@@ -66,7 +67,7 @@ static vfs_node_t* walk_path(vfs_node_t* root, const char* path, unsigned int cr
 
         if (create_type && !*path) {
             if ((create_type == VFS_NODE_FILE && trailing_slash) ||
-                !current->operations || !current->operations->create) {
+                current->read_only || !current->operations || !current->operations->create) {
                 return NULL;
             }
             return current->operations->create(current, component, create_type);

@@ -8,6 +8,7 @@ static kernel_module_t* modules[MODULE_MAX_COUNT];
 static loaded_module_t* loaded_modules[MODULE_MAX_COUNT];
 
 static unsigned int module_count = 0;
+static unsigned int next_module_id = 1;
 
 static int module_name_equals(const char* a, const char* b) {
     if (!a || !b) return 0;
@@ -51,6 +52,10 @@ int module_register(kernel_module_t* module) {
         module_find(module->name))
         return -1;
 
+    if (!next_module_id) {
+        return -1;
+    }
+    module->id = next_module_id++;
     module->state = MODULE_UNINITIALIZED;
     modules[module_count] = module;
     loaded_modules[module_count] = 0;
@@ -174,35 +179,13 @@ int module_unload(const char* name) {
     return 0;
 }
 
-int module_initialize_all(void) {
-    int result = 0;
-
+kernel_module_t* module_active_at(unsigned int index) {
     for (unsigned int i = 0; i < module_count; i++) {
-        if (module_load(modules[i]->name) != 0)
-            result = -1;
+        if (modules[i]->state == MODULE_ACTIVE && index-- == 0) {
+            return modules[i];
+        }
     }
-
-    return result;
-}
-
-void module_list(void) {
-    kprintf("\n--- Kernel modules ---\n");
-
-    for (unsigned int i = 0; i < module_count; i++) {
-        kernel_module_t* module = modules[i];
-
-        const char* state = "UNINITIALIZED";
-
-        if (module->state == MODULE_ACTIVE)
-            state = "ACTIVE";
-        else if (module->state == MODULE_FAILED)
-            state = "FAILED";
-
-        kprintf("%s v%u: %s\n",
-                module->name, module->version, state);
-    }
-
-    kprintf("Total: %u\n", module_count);
+    return NULL;
 }
 
 int module_load_node(const char* name, uint32_t version, vfs_node_t* file) {

@@ -5,6 +5,7 @@
 #include "print.h"
 #include "kernel/pit.h"
 #include "kernel/fs/ramfs.h"
+#include "kernel/fs/disk.h"
 #include "kernel/module/module.h"
 #include "kernel/console.h"
 #include "memory/paging.h"
@@ -71,6 +72,7 @@ static int file_open(unsigned int user_path, unsigned int flags) {
     }
 
     current_process->files[fd] = (process_file_t){ .node = node, .flags = flags };
+    node->open_count++;
     return (int)fd;
 }
 
@@ -102,6 +104,7 @@ static int file_close(unsigned int fd) {
     if (!file) {
         return -1;
     }
+    file->node->open_count--;
     *file = (process_file_t){0};
     return 0;
 }
@@ -138,7 +141,7 @@ static int spawn_file(unsigned int user_path) {
     }
     int pid = -1;
     if (vfs_read(file, 0, program, size) == (int)size) {
-        pid = process_spawn(program, size);
+        pid = process_spawn(program, size, file->name);
     }
     kfree(program);
     return pid;
@@ -156,20 +159,43 @@ static int wait_for_child(unsigned int pid, unsigned int user_status) {
     return result;
 }
 
-static int module_syscall(unsigned int operation, unsigned int user_path) {
+static int copy_process_info(unsigned int after_pid, unsigned int user_info) {
+    process_info_t info;
+    if (!paging_user_range(user_info, sizeof(info), 1)) {
+        return -1;
+    }
+    int result = process_get_info(after_pid, &info);
+    if (result > 0) {
+        memcpy((void*)user_info, &info, sizeof(info));
+    }
+    return result;
+}
+
+static int module_syscall(unsigned int operation, unsigned int argument, unsigned int output) {
     if (!current_process) {
         return MODULE_UNAVAILABLE;
     }
     switch (operation) {
-        case MODULE_LOAD: {
+        case MODULE_LOAD:
+        case MODULE_UNLOAD: {
             char path[FS_PATH_MAX];
-            if (!copy_user_path(path, user_path)) {
+            if (!copy_user_path(path, argument)) {
                 return MODULE_UNAVAILABLE;
             }
-            return module_load_serial(vfs_lookup_path(ramfs_root(), path));
+            return operation == MODULE_LOAD ? module_load_available(path) : module_unload_available(path);
         }
-        case MODULE_UNLOAD:
-            return module_unload_serial();
+        case MODULE_AVAILABLE_INFO:
+        case MODULE_ACTIVE_INFO: {
+            module_info_t info;
+            if (!paging_user_range(output, sizeof(info), 1)) {
+                return -1;
+            }
+            int result = module_get_info(operation, argument, &info);
+            if (result > 0) {
+                memcpy((void*)output, &info, sizeof(info));
+            }
+            return result;
+        }
         default:
             return MODULE_UNAVAILABLE;
     }
@@ -228,7 +254,7 @@ int syscall_handler(unsigned int syscall_number, unsigned int arg1,
             return vfs_create_path(ramfs_root(), path, VFS_NODE_DIRECTORY) ? 0 : -1;
         }
         case SYS_MODULE:
-            return module_syscall(arg1, arg2);
+            return module_syscall(arg1, arg2, arg3);
         case SYS_SPAWN:
             return spawn_file(arg1);
         case SYS_WAIT:
@@ -237,6 +263,18 @@ int syscall_handler(unsigned int syscall_number, unsigned int arg1,
             return current_process ? (int)current_process->pid : -1;
         case SYS_CONSOLE:
             return console_select(arg1);
+        case SYS_SCHEDULER:
+            return scheduler_policy(arg1);
+        case SYS_PROCESS_INFO:
+            return copy_process_info(arg1, arg2);
+        case SYS_STORAGE:
+            if (arg1 == STORAGE_MOUNT) {
+                return disk_mount();
+            }
+            if (arg1 == STORAGE_UNMOUNT) {
+                return disk_unmount();
+            }
+            return MODULE_UNAVAILABLE;
         default:
             return -1;
     }

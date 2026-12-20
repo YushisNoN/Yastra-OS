@@ -155,33 +155,71 @@ void shell_execute(char* line, char* current_directory) {
         const char* output = next_word(&line);
         command_console(*line ? "" : output);
     }
+    else if (string_equal(cmd, "sheduler")) {
+        const char* mode = next_word(&line);
+        command_sheduler(*line ? "invalid" : mode);
+    }
+    else if (string_equal(cmd, "ps")) {
+        if (*line) {
+            user_print("Usage: ps\n");
+        } else {
+            command_ps();
+        }
+    }
+    else if (string_equal(cmd, "wait")) {
+        const char* pid = next_word(&line);
+        command_wait(*line ? "" : pid);
+    }
     else if (string_equal(cmd, "run")) {
         const char* first = next_word(&line);
         const char* second = next_word(&line);
+        int background = string_equal(second, "&") || string_equal(line, "&");
+        if (string_equal(second, "&")) {
+            second = "";
+        } else if (background) {
+            line += 1;
+        }
         char first_path[FS_PATH_MAX];
         char second_path[FS_PATH_MAX];
-        if (!*first || *line) {
-            user_print("Usage: run path [path]\n");
+        if (!*first || string_equal(first, "&") || *line) {
+            user_print("Usage: run path [path] [&]\n");
         } else if (!resolve_path(first, current_directory, first_path) ||
                    (*second && !resolve_path(second, current_directory, second_path))) {
             user_print("run: invalid path\n");
         } else {
-            command_run(first_path, *second ? second_path : 0);
+            command_run(first_path, *second ? second_path : 0, background);
         }
     }
     else if (string_equal(cmd, "module")) {
         const char* action = next_word(&line);
         const char* argument = next_word(&line);
         char path[FS_PATH_MAX];
+        int is_path = 0;
+        for (const char* ch = argument; *ch; ch++) {
+            if (*ch == '/') {
+                is_path = 1;
+            }
+        }
         if (*line) {
             command_module("", "");
-        } else if (!*argument) {
-            command_module(action, "");
+        } else if (!string_equal(action, "load") || !is_path) {
+            command_module(action, argument);
         } else if (resolve_path(argument, current_directory, path)) {
             command_module(action, path);
         } else {
             user_print("module: invalid path\n");
         }
+    }
+    else if (string_equal(cmd, "mps")) {
+        if (*line) {
+            user_print("Usage: mps\n");
+        } else {
+            command_mps();
+        }
+    }
+    else if (string_equal(cmd, "mount") || string_equal(cmd, "umount")) {
+        const char* argument = next_word(&line);
+        command_storage(*line ? "" : argument, string_equal(cmd, "umount"));
     }
     else if (string_equal(cmd, "write")) {
         const char* argument = next_word(&line);

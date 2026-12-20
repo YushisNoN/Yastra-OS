@@ -71,7 +71,7 @@ void kernel_main(struct boot_info* info) {
         kprintf("RAMFS initialization failed!\n");
     } else {
         install_user_programs();
-        module_import_serial();
+        module_import_available();
     }
 
     idt_init();
@@ -90,7 +90,7 @@ void kernel_main(struct boot_info* info) {
     scheduler_set_idle(idle);
 
     process_t* user_process = process_create_user(_binary_user_elf_start,
-        (unsigned int)(_binary_user_elf_end - _binary_user_elf_start));
+        (unsigned int)(_binary_user_elf_end - _binary_user_elf_start), "shell");
     process_switch_to(user_process);
 
     while(1) {

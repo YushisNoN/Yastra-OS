@@ -39,6 +39,8 @@ struct vfs_node {
     unsigned int type;
     unsigned int size;
     int read_only;
+    unsigned int open_count;
+    vfs_node_t* mounted_root;
 
     void* private_data;
 

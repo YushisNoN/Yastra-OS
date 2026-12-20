@@ -5,8 +5,7 @@ global write_port
 global load_idt
 global keyboard_handler
 
-global page_fault_stub
-extern page_fault_handler
+extern exception_handler
 
 read_port:
     mov     edx,        [esp + 4]
@@ -55,14 +54,50 @@ keyboard_handler:
     popad
     iretd
 
-page_fault_stub:
-    pusha
+; Normalize both CPU frame types to vector, error code, EIP and CS.
+%macro exception_entry 3
+global %1
+%1:
+%if %3 = 0
+    push    dword 0
+%endif
+    push    dword %2
+    jmp     exception_common
+%endmacro
 
-    push    dword [esp + 32]
-    call    page_fault_handler
-    add     esp,    4
+exception_entry divide_error_stub, 0, 0
+exception_entry invalid_opcode_stub, 6, 0
+exception_entry general_protection_stub, 13, 1
+exception_entry page_fault_stub, 14, 1
 
-    popa
-    add     esp,    4
+exception_common:
+    pushad
+    push    ds
+    push    es
+    push    fs
+    push    gs
+
+    mov     ax, 0x10
+    mov     ds, ax
+    mov     es, ax
+    mov     fs, ax
+    mov     gs, ax
+    cld
+
+    lea     edx, [esp + 48]  ; Past 8 general and 4 segment registers.
+    mov     eax, esp
+    and     esp, -16
+    sub     esp, 16
+    mov     [esp], edx
+    mov     [esp + 4], eax
+    call    exception_handler
+    mov     esp, [esp + 4]
+
+    pop     gs
+    pop     fs
+    pop     es
+    pop     ds
+    popad
+    add     esp, 8          ; Discard vector and error code.
 
     iretd

@@ -82,6 +82,14 @@ static inline int user_module(unsigned int operation, const char* path) {
     return user_syscall(SYS_MODULE, operation, (unsigned int)path, 0);
 }
 
+static inline int user_module_info(unsigned int operation, unsigned int index, module_info_t* info) {
+    return user_syscall(SYS_MODULE, operation, index, (unsigned int)info);
+}
+
+static inline int user_storage(unsigned int operation) {
+    return user_syscall(SYS_STORAGE, operation, 0, 0);
+}
+
 static inline int user_console(unsigned int output) {
     return user_syscall(SYS_CONSOLE, output, 0, 0);
 }
@@ -96,4 +104,12 @@ static inline int user_wait(int pid, int* status) {
 
 static inline int user_getpid(void) {
     return user_syscall(SYS_GETPID, 0, 0, 0);
+}
+
+static inline int user_scheduler(unsigned int mode) {
+    return user_syscall(SYS_SCHEDULER, mode, 0, 0);
+}
+
+static inline int user_process_info(unsigned int after_pid, process_info_t* info) {
+    return user_syscall(SYS_PROCESS_INFO, after_pid, (unsigned int)info, 0);
 }

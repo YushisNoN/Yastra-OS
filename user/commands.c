@@ -21,7 +21,8 @@ void command_help(void) {
         "  mkdir path         Create a directory\n"
         "  cat path           Display a file\n"
         "  write path [text]  Create or replace a file\n"
-        "  run path [path]    Run one or two ELF programs and wait for them\n"
+        "  run path [path] [&]  Run ELF programs, use & for background\n"
+        "  wait PID             Wait for a child and collect its exit status\n"
         "\n"
         "System\n"
         "  help               Show this list\n"
@@ -30,8 +31,14 @@ void command_help(void) {
         "  uptime             Show elapsed time since boot\n"
         "  clear              Clear the screen\n"
         "  exit               End the shell session\n"
-        "  module             Show module commands\n"
+        "  module list        List available modules\n"
+        "  module help name   Show a module's commands\n"
+        "  mps                List active modules and their IDs\n"
+        "  mount /disk        Mount the data disk read-only\n"
+        "  umount /disk       Unmount the data disk\n"
         "  console vga|serial Select the active console\n"
+        "  sheduler [1|2]     Show or select round-robin (1) or Yastra (2)\n"
+        "  ps                 List processes, states and CPU counters\n"
         "\n"
         "Paths can be absolute (/docs) or relative (docs, ..).\n"
     );
@@ -140,43 +147,101 @@ void command_write(const char* path, const char* text) {
     }
 }
 
-void command_module(const char* action, const char* path) {
-    static const struct {
-        const char* name;
-        const char* success;
-        unsigned int operation;
-    } actions[] = {
-        {"load", "Module loaded\n", MODULE_LOAD},
-        {"unload", "Module unloaded\n", MODULE_UNLOAD},
-    };
-    for (unsigned int i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
-        if (!string_equal(action, actions[i].name)) {
-            continue;
+static void list_modules(unsigned int operation) {
+    module_info_t info;
+    unsigned int index = 0;
+    int result;
+    user_print(operation == MODULE_ACTIVE_INFO ? "ID  NAME  ABI\n" : "NAME  STATE  PATH\n");
+    while ((result = user_module_info(operation, index, &info)) > 0) {
+        if (operation == MODULE_ACTIVE_INFO) {
+            user_print_uint(info.id);
+            user_print("  ");
+            user_print(info.name);
+            user_print("  ");
+            user_print_uint(info.version);
+        } else {
+            user_print(info.name);
+            user_print(info.id ? "  active     " : "  available  ");
+            user_print(info.path);
         }
-        if (actions[i].operation != MODULE_LOAD && *path) {
-            break;
+        user_write('\n');
+        index++;
+    }
+    if (result < 0) {
+        user_print("module: cannot read registry\n");
+    } else if (!index) {
+        user_print(operation == MODULE_ACTIVE_INFO ? "No active modules\n" : "No available modules\n");
+    }
+}
+
+void command_mps(void) {
+    list_modules(MODULE_ACTIVE_INFO);
+}
+
+static void module_help(const char* name) {
+    module_info_t info;
+    for (unsigned int index = 0; user_module_info(MODULE_AVAILABLE_INFO, index, &info) > 0; index++) {
+        if (string_equal(name, info.name)) {
+            user_print(info.help);
+            return;
         }
-        int result = user_module(actions[i].operation, *path ? path : "/modules/serial.ko");
-        switch (result) {
-            case MODULE_OK:
-                user_print(actions[i].success);
-                break;
-            case MODULE_BUSY:
-                user_print("module: console is active, select VGA first\n");
-                break;
-            case MODULE_INVALID_IMAGE:
-                user_print("module: invalid or incompatible image\n");
-                break;
-            case MODULE_ALREADY_LOADED:
-                user_print("module: already loaded\n");
-                break;
-            default:
-                user_print("module: unavailable for this operation\n");
-                break;
-        }
+    }
+    user_print("module: unknown module, see module list\n");
+}
+
+void command_module(const char* action, const char* module) {
+    if (string_equal(action, "list") && !*module) {
+        list_modules(MODULE_AVAILABLE_INFO);
         return;
     }
-    user_print("module load [path] | unload\n");
+    if (string_equal(action, "help") && *module) {
+        module_help(module);
+        return;
+    }
+    int loading = string_equal(action, "load");
+    if (!loading && !string_equal(action, "unload")) {
+        user_print("module list | help name | load [name|path] | unload [name]\n");
+        return;
+    }
+
+    const char* name = *module ? module : "serial";
+    int result = user_module(loading ? MODULE_LOAD : MODULE_UNLOAD, name);
+    switch (result) {
+        case MODULE_OK:
+            user_print(loading ? "Module loaded\n" : "Module unloaded\n");
+            break;
+        case MODULE_BUSY:
+            user_print("module: busy, see module help ");
+            user_print(name);
+            user_write('\n');
+            break;
+        case MODULE_INVALID_IMAGE:
+            user_print("module: could not initialize device or load image\n");
+            break;
+        case MODULE_ALREADY_LOADED:
+            user_print("module: already loaded\n");
+            break;
+        default:
+            user_print("module: unavailable for this operation\n");
+            break;
+    }
+}
+
+void command_storage(const char* path, int unmount) {
+    if (!string_equal(path, "/disk")) {
+        user_print(unmount ? "Usage: umount /disk\n" : "Usage: mount /disk\n");
+        return;
+    }
+    int result = user_storage(unmount ? STORAGE_UNMOUNT : STORAGE_MOUNT);
+    if (result == MODULE_OK) {
+        user_print(unmount ? "Disk unmounted\n" : "Disk mounted read-only at /disk\n");
+    } else if (result == MODULE_BUSY) {
+        user_print("disk: busy\n");
+    } else if (result == MODULE_INVALID_IMAGE) {
+        user_print("disk: invalid or unsupported ustar image\n");
+    } else {
+        user_print(unmount ? "disk: not mounted\n" : "disk: load the ata module first\n");
+    }
 }
 
 void command_console(const char* output) {
@@ -194,7 +259,26 @@ void command_console(const char* output) {
     }
 }
 
-void command_run(const char* first, const char* second) {
+static void print_exit_status(int pid) {
+    int status;
+    if (user_wait(pid, &status) < 0) {
+        user_print("wait: cannot wait for PID ");
+        user_print_uint((unsigned int)pid);
+    } else {
+        user_print("PID ");
+        user_print_uint((unsigned int)pid);
+        user_print(" exited with status ");
+        if (status < 0) {
+            user_write('-');
+            user_print_uint(0U - (unsigned int)status);
+        } else {
+            user_print_uint((unsigned int)status);
+        }
+    }
+    user_write('\n');
+}
+
+void command_run(const char* first, const char* second, int background) {
     const char* paths[] = {first, second};
     int pids[2];
     unsigned int started = 0;
@@ -210,22 +294,104 @@ void command_run(const char* first, const char* second) {
     }
 
     for (unsigned int i = 0; i < started; i++) {
-        int status;
-        int pid = pids[i];
-        if (user_wait(pid, &status) < 0) {
-            user_print("run: cannot wait for PID ");
-            user_print_uint((unsigned int)pid);
+        if (background) {
+            user_print("Started PID ");
+            user_print_uint((unsigned int)pids[i]);
+            user_write('\n');
         } else {
-            user_print("PID ");
-            user_print_uint((unsigned int)pid);
-            user_print(" exited with status ");
-            if (status < 0) {
-                user_write('-');
-                user_print_uint(0U - (unsigned int)status);
-            } else {
-                user_print_uint((unsigned int)status);
-            }
+            print_exit_status(pids[i]);
         }
+    }
+}
+
+void command_wait(const char* argument) {
+    unsigned int pid = 0;
+    while (*argument >= '0' && *argument <= '9') {
+        unsigned int digit = (unsigned int)(*argument++ - '0');
+        if (pid > (0x7FFFFFFFU - digit) / 10U) {
+            user_print("Usage: wait PID\n");
+            return;
+        }
+        pid = pid * 10U + digit;
+    }
+    if (!pid || *argument) {
+        user_print("Usage: wait PID\n");
+        return;
+    }
+    print_exit_status((int)pid);
+}
+
+static void print_scheduler(int mode) {
+    user_print(mode == SCHEDULER_YASTRA ? "Scheduler: 2 (Yastra)\n"
+                                        : "Scheduler: 1 (round-robin)\n");
+}
+
+void command_sheduler(const char* argument) {
+    unsigned int mode = SCHEDULER_QUERY;
+    if (*argument) {
+        if ((argument[0] != '1' && argument[0] != '2') || argument[1]) {
+            user_print("Usage: sheduler [1|2]\n");
+            return;
+        }
+        mode = (unsigned int)(argument[0] - '0');
+    }
+    print_scheduler(user_scheduler(mode));
+}
+
+static void print_column(const char* text, unsigned int width) {
+    while (*text) {
+        user_write(*text++);
+        if (width) {
+            width--;
+        }
+    }
+    while (width) {
+        user_write(' ');
+        width--;
+    }
+    user_write(' ');
+}
+
+static void print_number_column(unsigned int number, unsigned int width) {
+    user_print_uint(number);
+    unsigned int digits = 1;
+    while (number >= 10) {
+        number /= 10;
+        digits++;
+    }
+    while (digits < width) {
+        user_write(' ');
+        digits++;
+    }
+    user_write(' ');
+}
+
+void command_ps(void) {
+    static const char* const states[] = {"ready", "running", "blocked", "exited"};
+    print_scheduler(user_scheduler(SCHEDULER_QUERY));
+    print_column("PID", 5);
+    print_column("PPID", 5);
+    print_column("STATE", 8);
+    print_column("TICKS", 7);
+    print_column("RR", 6);
+    print_column("YASTRA", 7);
+    user_print("NAME\n");
+
+    unsigned int after_pid = 0;
+    process_info_t info;
+    int result;
+    while ((result = user_process_info(after_pid, &info)) > 0) {
+        print_number_column(info.pid, 5);
+        print_number_column(info.parent_pid, 5);
+        print_column(info.state <= PROCESS_TERMINATED ? states[info.state] : "unknown", 8);
+        print_number_column(info.cpu_ticks, 7);
+        print_number_column(info.rr_dispatches, 6);
+        print_number_column(info.yastra_dispatches, 7);
+        user_print(info.name);
         user_write('\n');
+        after_pid = info.pid;
+    }
+    if (result < 0) {
+        user_print("ps: cannot read process information\n");
     }
 }

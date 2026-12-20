@@ -8,9 +8,12 @@ void _start(void) {
     user_print(" start\n");
 
     volatile unsigned int work = pid;
-    for (unsigned int i = 0; i < 100000000U; i++) {
-        work += i;
-    }
+    unsigned int started = user_uptime();
+    do {
+        for (unsigned int i = 0; i < 100000U; i++) {
+            work += i;
+        }
+    } while (user_uptime() - started < 5);
 
     user_print("worker ");
     user_print_uint(pid);

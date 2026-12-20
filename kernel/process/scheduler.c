@@ -1,25 +1,39 @@
 #include "kernel/process/scheduler.h"
+#include "kernel/process/yastra.h"
+#include "kernel/pit.h"
 #include "structs.h"
-#define SCHEDULER_QUANTUM   5
+#define SCHEDULER_QUANTUM 5U
+#define YASTRA_MAX_WAIT_TICKS 100U
 
 
 static process_t* process_queue = NULL;
 static unsigned int quantum_counter = 0;
 static process_t* idle_process = NULL;
+static unsigned int policy = SCHEDULER_ROUND_ROBIN;
 
 
 void scheduler_init(void) {
     process_queue = NULL;
     current_process = NULL;
+    quantum_counter = 0;
+    policy = SCHEDULER_ROUND_ROBIN;
 }
 
-
+int scheduler_policy(unsigned int requested) {
+    if (requested == SCHEDULER_ROUND_ROBIN || requested == SCHEDULER_YASTRA) {
+        policy = requested;
+    } else if (requested != SCHEDULER_QUERY) {
+        return -1;
+    }
+    return (int)policy;
+}
 
 void scheduler_add(process_t* process) {
     if(!process) {
         return;
     }
 
+    process->ready_since = pit_get_ticks();
     process->next = NULL;
     if(!process_queue) {
         process_queue = process;
@@ -56,16 +70,39 @@ process_t* scheduler_next(void) {
     }
 
     process_t* candidate = start;
+    process_t* selected = NULL;
+    int best_score = -1;
+    unsigned int longest_wait = 0;
+    unsigned int now = pit_get_ticks();
 
     do {
         if (candidate->state == PROCESS_READY || candidate->state == PROCESS_RUNNING) {
-            return candidate;
+            if (policy == SCHEDULER_ROUND_ROBIN) {
+                return candidate;
+            }
+
+            int ready = candidate->state == PROCESS_READY;
+            unsigned int wait = ready ? now - candidate->ready_since : 0;
+            if (wait >= YASTRA_MAX_WAIT_TICKS) {
+                // Prefer the longest-waiting task once it reaches the age limit.
+                if (wait > longest_wait) {
+                    longest_wait = wait;
+                    selected = candidate;
+                }
+            } else if (!longest_wait) {
+                unsigned int recent_cpu = ready ? candidate->last_slice_ticks : quantum_counter;
+                int score = yastra_score(wait, recent_cpu, candidate->woke_from_block);
+                if (score > best_score) {
+                    best_score = score;
+                    selected = candidate;
+                }
+            }
         }
 
         candidate = candidate->next;
     } while (candidate != start);
 
-    return idle_process;
+    return selected ? selected : idle_process;
 }
 
 void scheduler_tick(void) {
@@ -76,15 +113,33 @@ void scheduler_tick(void) {
         return;
     }
 
+    current_process->cpu_ticks++;
     quantum_counter++;
     if(quantum_counter < SCHEDULER_QUANTUM) {
         return;
     }
-    quantum_counter = 0;
     process_t* next = scheduler_next();
 
     if(next && next != current_process) {
         process_switch_to(next);
+    } else {
+        quantum_counter = 0;
+    }
+}
+
+void scheduler_note_switch(process_t* previous, process_t* next) {
+    if (previous) {
+        previous->last_slice_ticks = quantum_counter;
+        if (previous->state == PROCESS_RUNNING) {
+            previous->ready_since = pit_get_ticks();
+        }
+    }
+    quantum_counter = 0;
+    next->woke_from_block = 0;
+    if (policy == SCHEDULER_YASTRA) {
+        next->yastra_dispatches++;
+    } else {
+        next->rr_dispatches++;
     }
 }
 
@@ -136,6 +191,8 @@ void scheduler_unblock(process_t *process) {
     }
 
     if(process->state == PROCESS_BLOCKED) {
+        process->ready_since = pit_get_ticks();
+        process->woke_from_block = 1;
         process->state = PROCESS_READY;
     }
 }
