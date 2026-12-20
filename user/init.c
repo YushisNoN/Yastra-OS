@@ -3,12 +3,27 @@
 
 #define INPUT_BUFFER_SIZE       128
 
+static void start_console(void) {
+    int ata = user_module(MODULE_LOAD, "ata");
+    int serial = user_module(MODULE_LOAD, "serial");
+    if ((serial == MODULE_OK || serial == MODULE_ALREADY_LOADED) &&
+        user_console(CONSOLE_SERIAL) == 0) {
+        user_print("Console: COM1\n");
+    } else {
+        user_print("Console: VGA (serial unavailable)\n");
+    }
+    if (ata != MODULE_OK && ata != MODULE_ALREADY_LOADED) {
+        user_print("ATA module unavailable\n");
+    }
+}
+
 void _start(void) {
     char input[INPUT_BUFFER_SIZE];
     char current_directory[FS_PATH_MAX];
     current_directory[0] = '/';
     current_directory[1] = '\0';
     unsigned int index = 0;
+    start_console();
     shell_prompt(current_directory);
     while(1) {
         int c = user_read();

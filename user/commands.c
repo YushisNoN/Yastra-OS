@@ -147,21 +147,34 @@ void command_write(const char* path, const char* text) {
     }
 }
 
+static void print_column(const char* text, unsigned int width);
+static void print_number_column(unsigned int number, unsigned int width);
+
 static void list_modules(unsigned int operation) {
+    const unsigned int name_width = MODULE_NAME_MAX - 1;
+    const unsigned int id_width = 10;
+    const unsigned int state_width = 9;
+    const int active_only = operation == MODULE_ACTIVE_INFO;
     module_info_t info;
     unsigned int index = 0;
     int result;
-    user_print(operation == MODULE_ACTIVE_INFO ? "ID  NAME  ABI\n" : "NAME  STATE  PATH\n");
+    if (active_only) {
+        print_column("ID", id_width);
+        print_column("NAME", name_width);
+        user_print("ABI\n");
+    } else {
+        print_column("NAME", name_width);
+        print_column("STATE", state_width);
+        user_print("PATH\n");
+    }
     while ((result = user_module_info(operation, index, &info)) > 0) {
-        if (operation == MODULE_ACTIVE_INFO) {
-            user_print_uint(info.id);
-            user_print("  ");
-            user_print(info.name);
-            user_print("  ");
+        if (active_only) {
+            print_number_column(info.id, id_width);
+            print_column(info.name, name_width);
             user_print_uint(info.version);
         } else {
-            user_print(info.name);
-            user_print(info.id ? "  active     " : "  available  ");
+            print_column(info.name, name_width);
+            print_column(info.id ? "active" : "available", state_width);
             user_print(info.path);
         }
         user_write('\n');

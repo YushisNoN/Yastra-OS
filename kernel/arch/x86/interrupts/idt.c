@@ -246,19 +246,27 @@ void keyboard_handler_main(void) {
 
         if (extended_code && console_is_vga()) {
             switch (scancode) {
-                case 0x4B: // Стрелка влево
-                    if (cursor_offset > 0) cursor_offset--;
+                case 0x49: // Page Up
+                    vga_scroll_page(1);
                     break;
-                case 0x4D: // Стрелка вправо
-                    cursor_offset++;
+                case 0x51: // Page Down
+                    vga_scroll_page(0);
+                    break;
+                case 0x4B:
+                    vga_move_cursor(-1);
+                    break;
+                case 0x4D:
+                    vga_move_cursor(1);
                     break;
             }
-            update_cursor(cursor_offset);
             extended_code = 0;
         } 
         else if (!extended_code) {
             char ascii = shift_pressed ? shift_keyboard_map[scancode]  : keyboard_map[scancode];
             if (ascii != 0) {
+                if (console_is_vga()) {
+                    vga_follow_output();
+                }
                 keyboard_buffer_push(ascii);
                 syscall_wake_reader();
                 write_port(0x20, 0x20);
